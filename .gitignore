@@ -1,0 +1,25 @@
+# Local runtime output
+artifacts/
+*.log
+
+# Large upstream source checkouts are synced from pinned primary sources.
+third_party/aosp/
+third_party/git-repo/
+
+# Local Android/QEMU state
+*.img
+*.qcow2
+*.dtb
+*.zip
+*.apk
+*.apks
+
+# Build and editor noise
+bazel-*
+out/
+build/
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db

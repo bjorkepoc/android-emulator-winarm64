@@ -1,0 +1,1519 @@
+diff --git a/emulator/BUILD.bazel b/emulator/BUILD.bazel
+index 3dc0e16..8e7906a 100644
+--- a/emulator/BUILD.bazel
++++ b/emulator/BUILD.bazel
+@@ -1,319 +1,374 @@
+ load("@bazel_skylib//rules:build_test.bzl", "build_test")
++load("@bazel_skylib//lib:selects.bzl", "selects")
+ load("@rules_license//rules:license.bzl", "license")
+ load("@rules_license//rules:license_kind.bzl", "license_kind")
+ load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+-load("@rules_pkg//pkg:zip.bzl", "pkg_zip")
+-load("@rules_python//python:defs.bzl", "py_binary")
+-load(":release_package_name.bzl", "aemu_naming", "build_id_from_command_line")
+-load(":symbol_extraction.bzl", "breakpad_symbols_pkg", "package_windows_pdbs")
+-
+-package(
+-    default_applicable_licenses = [":license"],
+-    default_visibility = ["//visibility:public"],
+-)
+-
+-config_setting(
+-    name = "dbg",
+-    values = {"compilation_mode": "dbg"},
+-)
+-
++load("@rules_pkg//pkg:zip.bzl", "pkg_zip")
++load("@rules_python//python:defs.bzl", "py_binary")
++load(":release_package_name.bzl", "aemu_naming", "build_id_from_command_line")
++load(":symbol_extraction.bzl", "breakpad_symbols_pkg", "package_windows_pdbs")
++
++package(
++    default_applicable_licenses = [":license"],
++    default_visibility = ["//visibility:public"],
++)
++
++config_setting(
++    name = "dbg",
++    values = {"compilation_mode": "dbg"},
++)
++
+ config_setting(
+     name = "opt",
+     values = {"compilation_mode": "opt"},
+ )
+ 
+-license(
+-    name = "license",
+-    license_kinds = [
+-        ":SPDX-license-identifier-Apache-2.0",
++selects.config_setting_group(
++    name = "windows_aarch64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:aarch64",
+     ],
+-    visibility = [":__subpackages__"],
+-)
+-
+-license_kind(
+-    name = "SPDX-license-identifier-Apache-2.0",
+-    conditions = ["notice"],
+-    url = "https://spdx.org/licenses/Apache-2.0.html",
+ )
+ 
+-# You can pass in the build id from the bazel command line flag
+-# as follows:
+-# --//hardware/generic/goldfish/emulator:build_id=P123
+-build_id_from_command_line(
+-    name = "build_id",
+-    build_setting_default = "developer",
+-)
+-
+-py_binary(
+-    name = "symbol_zipper",
+-    srcs = ["symbol_zipper.py"],
++selects.config_setting_group(
++    name = "windows_x86_64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:x86_64",
++    ],
+ )
+ 
++license(
++    name = "license",
++    license_kinds = [
++        ":SPDX-license-identifier-Apache-2.0",
++    ],
++    visibility = [":__subpackages__"],
++)
++
++license_kind(
++    name = "SPDX-license-identifier-Apache-2.0",
++    conditions = ["notice"],
++    url = "https://spdx.org/licenses/Apache-2.0.html",
++)
++
++# You can pass in the build id from the bazel command line flag
++# as follows:
++# --//hardware/generic/goldfish/emulator:build_id=P123
++build_id_from_command_line(
++    name = "build_id",
++    build_setting_default = "developer",
++)
++
++py_binary(
++    name = "symbol_zipper",
++    srcs = ["symbol_zipper.py"],
++)
++
+ aemu_naming(
+     name = "aemu_version_info",
+     build_id_dep = ":build_id",
+     platform = select({
+-        "@platforms//os:windows": "windows",
++        "windows_aarch64": "windows_aarch64",
++        "windows_x86_64": "windows",
+         "@platforms//os:macos": "darwin_aarch64",
+         "@platforms//os:linux": "linux",
+         "//conditions:default": "unknown",
+-    }),
+-    product_name = select({
+-        "//conditions:default": "",
+-        ":dbg": "emulator-debug",
+-        ":opt": "emulator",
+-    }),
+-)
+-
+-launcher_binaries = [
+-    "//hardware/generic/goldfish/emulator/launcher:goldfish",
+-]
+-
+-crashreporting_binaries = [
+-    "@com_google_crashpad//handler:crashpad_handler",
+-    "//hardware/generic/goldfish/emulator/crashreport",
+-]
+-
++    }),
++    product_name = select({
++        "//conditions:default": "",
++        ":dbg": "emulator-debug",
++        ":opt": "emulator",
++    }),
++)
++
++launcher_binaries = [
++    "//hardware/generic/goldfish/emulator/launcher:goldfish",
++]
++
++crashreporting_binaries = [
++    "@com_google_crashpad//handler:crashpad_handler",
++    "//hardware/generic/goldfish/emulator/crashreport",
++]
++
+ qemu_binaries = [
+     "//external/qemu:qemu-img",
+-    "//external/qemu:qemu-system-x86_64",
+     "//hardware/generic/goldfish/third_party/sparse:img2simg",
+ ] + select({
+-    "@platforms//os:windows": [],
+-    "//conditions:default": [
++    "windows_aarch64": [
+         "//external/qemu:qemu-system-aarch64",
+-        "//external/qemu:qemu-system-riscv64",
+     ],
+-})
+-
+-plugin_binaries = [
+-    "//external/qemu:hw-display-virtio-gpu",
+-    "//external/qemu:hw-display-virtio-gpu-pci",
+-    "//external/qemu:hw-display-virtio-vga",
+-    "//external/qemu:hw-display-virtio-vga-gl",
+-    "//hardware/generic/goldfish/emulator/plugin/avd",
+-    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-aarch64",
+-    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-riscv64",
+-    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-x86_64",
+-] + select({
+-    "@platforms//os:windows": [],
+-    "@platforms//os:macos": [
+-        "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
+-        "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
+-        "//external/qemu:hw-display-virtio-gpu-rutabaga",
+-        "//hardware/generic/goldfish/emulator/plugin/grpc",
++    "windows_x86_64": [
++        "//external/qemu:qemu-system-x86_64",
+     ],
+-    "@platforms//os:linux": [
+-        "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
+-        "//external/qemu:accel-tcg-x86_64",
+-        "//external/qemu:audio-pa",
+-        "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
+-        "//external/qemu:hw-display-virtio-gpu-rutabaga",
+-        "//hardware/generic/goldfish/emulator/plugin/grpc",
++    "//conditions:default": [
++        "//external/qemu:qemu-system-x86_64",
++        "//external/qemu:qemu-system-aarch64",
++        "//external/qemu:qemu-system-riscv64",
+     ],
+-    "//conditions:default": [],
+-})
+-
+-all_binaries = launcher_binaries + qemu_binaries + plugin_binaries + crashreporting_binaries
+-
+-# Define pkg_files rules
++})
++
++plugin_binaries = [
++    "//external/qemu:hw-display-virtio-gpu",
++    "//external/qemu:hw-display-virtio-gpu-pci",
++    "//external/qemu:hw-display-virtio-vga",
++    "//external/qemu:hw-display-virtio-vga-gl",
++    "//hardware/generic/goldfish/emulator/plugin/avd",
++    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-aarch64",
++    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-riscv64",
++    "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-x86_64",
++] + select({
++    "@platforms//os:windows": [],
++    "@platforms//os:macos": [
++        "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
++        "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
++        "//external/qemu:hw-display-virtio-gpu-rutabaga",
++        "//hardware/generic/goldfish/emulator/plugin/grpc",
++    ],
++    "@platforms//os:linux": [
++        "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
++        "//external/qemu:accel-tcg-x86_64",
++        "//external/qemu:audio-pa",
++        "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
++        "//external/qemu:hw-display-virtio-gpu-rutabaga",
++        "//hardware/generic/goldfish/emulator/plugin/grpc",
++    ],
++    "//conditions:default": [],
++})
++
++all_binaries = launcher_binaries + qemu_binaries + plugin_binaries + crashreporting_binaries
++
++# Define pkg_files rules
+ pkg_files(
+     name = "launcher",
+     srcs = launcher_binaries,
+     attributes = pkg_attributes(
+         mode = "0755",
+     ),
++    renames = select({
++        "windows_aarch64": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator.exe",
++        },
++        "windows_x86_64": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator.exe",
++        },
++        "//conditions:default": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator",
++        },
++    }),
+ )
+-
+-pkg_files(
+-    name = "qemu-binaries",
+-    srcs = qemu_binaries + crashreporting_binaries,
+-    attributes = pkg_attributes(
+-        mode = "0755",
+-    ),
+-    # Where it should be in the final package
++
++pkg_files(
++    name = "qemu-binaries",
++    srcs = qemu_binaries + crashreporting_binaries,
++    attributes = pkg_attributes(
++        mode = "0755",
++    ),
++    # Where it should be in the final package
+     prefix = "bin",
+     renames = select({
+-        "@platforms//os:windows": {
++        "windows_aarch64": {
++            "//external/qemu:qemu-system-aarch64_std": "qemu-system-aarch64.exe",
++        },
++        "windows_x86_64": {
+             "//external/qemu:qemu-system-x86_64_std": "qemu-system-x86_64.exe",
+         },
+         "//conditions:default": {
+-            "//external/qemu:qemu-system-x86_64": "qemu-system-x86_64",
+-            "//external/qemu:qemu-system-aarch64": "qemu-system-aarch64",
+-            "//external/qemu:qemu-system-riscv64": "qemu-system-riscv64",
+-        },
++            "//external/qemu:qemu-system-x86_64": "qemu-system-x86_64",
++            "//external/qemu:qemu-system-aarch64": "qemu-system-aarch64",
++            "//external/qemu:qemu-system-riscv64": "qemu-system-riscv64",
++        },
+     }),
+ )
+ 
+ pkg_files(
+-    name = "plugins",
+-    srcs = plugin_binaries,
+-    prefix = "lib/qemu/",
++    name = "sdk-metadata",
++    srcs = [
++        "package.xml",
++        "source.properties",
++    ],
+ )
+ 
+-pkg_zip(
+-    name = "release",
++pkg_files(
++    name = "hardware-properties",
+     srcs = [
++        "//hardware/generic/goldfish/emulator/config:hardware-properties",
++    ],
++    prefix = "lib",
++)
++
++pkg_files(
++    name = "plugins",
++    srcs = plugin_binaries,
++    prefix = "lib/qemu/",
++)
++
++pkg_zip(
++    name = "release",
++    srcs = [
+         ":launcher",
+         ":plugins",
+         ":qemu-binaries",
++        ":sdk-metadata",
++        ":hardware-properties",
+         "//external/qemu:qemu-keymaps",
+         "//external/qemu:qemu-roms",
+-        "//hardware/generic/goldfish/emulator/android-grpc/security:emulator-access",
+-    ],
+-    package_file_name = "sdk-repo-{platform}-{product_name}-{build_id}.zip",
+-    package_variables =
+-        ":aemu_version_info",
+-)
+-
+-filegroup(
+-    name = "goldfish_binaries",
+-    srcs = all_binaries,
+-)
+-
+-breakpad_symbols_pkg(
+-    name = "package_goldfish_symbols",
+-    binaries = all_binaries,
+-    package_file_name = "sdk-repo-{platform}-{product_name}-breakpad-symbols-{build_id}.zip",
+-    package_variables = ":aemu_version_info",
+-)
+-
+-package_windows_pdbs(
+-    name = "package_goldfish_pdbs",
+-    binaries = all_binaries,
+-    package_file_name = "sdk-repo-{platform}-{product_name}-pdbs-{build_id}.zip",
+-    package_variables = ":aemu_version_info",
+-)
+-
+-build_test(
+-    name = "release_build_test",
+-    targets = [":release"],
+-)
+-
+-test_suite(
+-    name = "protobuf_unit_tests",
+-    tests = [
+-        "@com_google_protobuf//src/google/protobuf:any_test",
+-        "@com_google_protobuf//src/google/protobuf:arena_align_test",
+-        "@com_google_protobuf//src/google/protobuf:arena_unittest",
+-        "@com_google_protobuf//src/google/protobuf:arenastring_unittest",
+-        "@com_google_protobuf//src/google/protobuf:arenaz_sampler_test",
+-        "@com_google_protobuf//src/google/protobuf:descriptor_database_unittest",
+-        "@com_google_protobuf//src/google/protobuf:descriptor_unittest",
+-        "@com_google_protobuf//src/google/protobuf:descriptor_visitor_test",
+-        "@com_google_protobuf//src/google/protobuf:drop_unknown_fields_test",
+-        "@com_google_protobuf//src/google/protobuf:dynamic_message_unittest",
+-        "@com_google_protobuf//src/google/protobuf:extension_set_unittest",
+-        "@com_google_protobuf//src/google/protobuf:feature_resolver_test",
+-        "@com_google_protobuf//src/google/protobuf:generated_enum_util_test",
+-        "@com_google_protobuf//src/google/protobuf:generated_message_reflection_unittest",
+-        "@com_google_protobuf//src/google/protobuf:generated_message_tctable_lite_test",
+-        "@com_google_protobuf//src/google/protobuf:has_bits_test",
+-        "@com_google_protobuf//src/google/protobuf:inlined_string_field_unittest",
+-        "@com_google_protobuf//src/google/protobuf:lite_arena_unittest",
+-        "@com_google_protobuf//src/google/protobuf:lite_unittest",
+-        "@com_google_protobuf//src/google/protobuf:map_field_test",
+-        # "@com_google_protobuf//src/google/protobuf:map_test", # needs access to source code
+-        # "@com_google_protobuf//src/google/protobuf:message_unittest", # needs access to source code
+-        "@com_google_protobuf//src/google/protobuf:no_field_presence_test",
+-        "@com_google_protobuf//src/google/protobuf:port_test",
+-        "@com_google_protobuf//src/google/protobuf:preserve_unknown_enum_test",
+-        "@com_google_protobuf//src/google/protobuf:proto3_arena_lite_unittest",
+-        "@com_google_protobuf//src/google/protobuf:proto3_arena_unittest",
+-        "@com_google_protobuf//src/google/protobuf:proto3_lite_unittest",
+-        "@com_google_protobuf//src/google/protobuf:reflection_mode_test",
+-        "@com_google_protobuf//src/google/protobuf:reflection_ops_unittest",
+-        "@com_google_protobuf//src/google/protobuf:repeated_field_reflection_unittest",
+-        "@com_google_protobuf//src/google/protobuf:repeated_field_unittest",
+-        "@com_google_protobuf//src/google/protobuf:retention_test",
+-        "@com_google_protobuf//src/google/protobuf:string_block_test",
+-        # "@com_google_protobuf//src/google/protobuf:text_format_unittest", # Needs access to source
+-        # "@com_google_protobuf//src/google/protobuf:unknown_field_set_unittest",# Needs access to source
+-        "@com_google_protobuf//src/google/protobuf:unredacted_debug_format_for_test_test",
+-        "@com_google_protobuf//src/google/protobuf:varint_shuffle_test",
+-        "@com_google_protobuf//src/google/protobuf:well_known_types_unittest",
+-        "@com_google_protobuf//src/google/protobuf:wire_format_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler:code_generator_unittest",
+-        # "@com_google_protobuf//src/google/protobuf/compiler:command_line_interface_unittest",  # Needs access to source
+-        "@com_google_protobuf//src/google/protobuf/compiler:importer_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler:parser_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler:retention_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler:versions_test",
+-        "@com_google_protobuf//src/google/protobuf/compiler/allowlists:allowlist_test",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:arena_ctor_visibility_test",
+-        # "@com_google_protobuf//src/google/protobuf/compiler/cpp:bootstrap_unittest", # Needs access to source
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:copy_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:file_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:generator_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:message_size_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:metadata_test",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:move_unittest",
+-        "@com_google_protobuf//src/google/protobuf/compiler/cpp:plugin_unittest",
+-        # "@com_google_protobuf//src/google/protobuf/compiler/cpp:unittest", # Needs access to source
+-        "@com_google_protobuf//src/google/protobuf/editions:defaults_test",
+-        "@com_google_protobuf//src/google/protobuf/editions:generated_files_test",
+-        "@com_google_protobuf//src/google/protobuf/editions:generated_reflection_test",
+-        # "@com_google_protobuf//src/google/protobuf/io:io_test", # Needs access to source.
+-        "@com_google_protobuf//src/google/protobuf/io:test_zero_copy_stream_test",
+-        # "@com_google_protobuf//src/google/protobuf/io:win32_test",# Needs access to source.
+-        "@com_google_protobuf//src/google/protobuf/io:zero_copy_sink_test",
+-        "@com_google_protobuf//src/google/protobuf/json:json_test",
+-        "@com_google_protobuf//src/google/protobuf/json:lexer_test",
+-        "@com_google_protobuf//src/google/protobuf/json:zero_copy_buffered_stream_test",
+-        "@com_google_protobuf//src/google/protobuf/stubs:stubs_test",
+-        "@com_google_protobuf//src/google/protobuf/util:delimited_message_util_test",
+-        "@com_google_protobuf//src/google/protobuf/util:field_comparator_test",
+-        "@com_google_protobuf//src/google/protobuf/util:field_mask_util_test",
+-        "@com_google_protobuf//src/google/protobuf/util:message_differencer_unittest",
+-        "@com_google_protobuf//src/google/protobuf/util:time_util_test",
+-        "@com_google_protobuf//src/google/protobuf/util:type_resolver_util_test",
+-        "@com_google_protobuf//protos:protos_extension_lock_test",
+-        "@com_google_protobuf//protos:protos_internal_test",
+-        "@com_google_protobuf//protos:repeated_field_iterator_test",
+-    ],
+-)
+-
+-test_suite(
+-    # Test suite for boring ssl, note that this brings in all the jdks and go toolchain.
+-    # So we do not run this by default.
+-    name = "boringssl_unit_tests",
+-    tags = [""],
+-    tests = [
+-        "@boringssl//:crypto_test",
+-        "@boringssl//:decrepit_test",
+-        "@boringssl//:pki_test",
+-        "@boringssl//:ssl_test",
+-        "@boringssl//:urandom_test",
+-    ],
+-)
+-
+-test_suite(
+-    name = "emulator_unit_tests",
+-    tests = [
+-        ":protobuf_unit_tests",
+-        "//hardware/generic/goldfish/android:emulator_android_tests",
+-        "//hardware/generic/goldfish/android/event-support:event-support-test",
+-        "//hardware/generic/goldfish/emulator/adb/host:host_unitests",
+-        "//hardware/generic/goldfish/emulator/adb/logger:logger_unitests",
+-        "//hardware/generic/goldfish/emulator/android-grpc:android-grpc-unit-tests",
+-        "//hardware/generic/goldfish/emulator/android-grpc/absl:translate_test",
+-        "//hardware/generic/goldfish/emulator/android-grpc/services/emulator-controller/input:input_unittests",
+-        "//hardware/generic/goldfish/emulator/android-grpc/services/emulator-controller/server:emulator-service_unittests",
+-        "//hardware/generic/goldfish/emulator/cmdline:cmdline_unittests",
+-        "//hardware/generic/goldfish/emulator/config:config_unittests",
+-        "//hardware/generic/goldfish/emulator/crashreport:crashreport_test",
+-        "//hardware/generic/goldfish/emulator/hal/bootproperties:bootproperties_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/clipboard:clipboard_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/display:display_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/gps:gps_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/guest-status:guest-status_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/sensors:sensors_unittests",
+-        "//hardware/generic/goldfish/emulator/hal/vminterface:vminterface_unittests",
+-        "//hardware/generic/goldfish/emulator/launcher:emulator_unittests",
+-        "//hardware/generic/goldfish/emulator/libs:libs_unittests",
+-        "@com_google_crashpad//:crashpad_tests",
+-        "@libjpeg_turbo//:tjunittest",
+-        "@libyuv//:libyuv_unittest",
+-        "@pffft//:pffft_test",
+-    ],
+-)
++        "//hardware/generic/goldfish/emulator/android-grpc/security:emulator-access",
++    ],
++    package_file_name = "sdk-repo-{platform}-{product_name}-{build_id}.zip",
++    package_variables =
++        ":aemu_version_info",
++)
++
++filegroup(
++    name = "goldfish_binaries",
++    srcs = all_binaries,
++)
++
++breakpad_symbols_pkg(
++    name = "package_goldfish_symbols",
++    binaries = all_binaries,
++    package_file_name = "sdk-repo-{platform}-{product_name}-breakpad-symbols-{build_id}.zip",
++    package_variables = ":aemu_version_info",
++)
++
++package_windows_pdbs(
++    name = "package_goldfish_pdbs",
++    binaries = all_binaries,
++    package_file_name = "sdk-repo-{platform}-{product_name}-pdbs-{build_id}.zip",
++    package_variables = ":aemu_version_info",
++)
++
++build_test(
++    name = "release_build_test",
++    targets = [":release"],
++)
++
++test_suite(
++    name = "protobuf_unit_tests",
++    tests = [
++        "@com_google_protobuf//src/google/protobuf:any_test",
++        "@com_google_protobuf//src/google/protobuf:arena_align_test",
++        "@com_google_protobuf//src/google/protobuf:arena_unittest",
++        "@com_google_protobuf//src/google/protobuf:arenastring_unittest",
++        "@com_google_protobuf//src/google/protobuf:arenaz_sampler_test",
++        "@com_google_protobuf//src/google/protobuf:descriptor_database_unittest",
++        "@com_google_protobuf//src/google/protobuf:descriptor_unittest",
++        "@com_google_protobuf//src/google/protobuf:descriptor_visitor_test",
++        "@com_google_protobuf//src/google/protobuf:drop_unknown_fields_test",
++        "@com_google_protobuf//src/google/protobuf:dynamic_message_unittest",
++        "@com_google_protobuf//src/google/protobuf:extension_set_unittest",
++        "@com_google_protobuf//src/google/protobuf:feature_resolver_test",
++        "@com_google_protobuf//src/google/protobuf:generated_enum_util_test",
++        "@com_google_protobuf//src/google/protobuf:generated_message_reflection_unittest",
++        "@com_google_protobuf//src/google/protobuf:generated_message_tctable_lite_test",
++        "@com_google_protobuf//src/google/protobuf:has_bits_test",
++        "@com_google_protobuf//src/google/protobuf:inlined_string_field_unittest",
++        "@com_google_protobuf//src/google/protobuf:lite_arena_unittest",
++        "@com_google_protobuf//src/google/protobuf:lite_unittest",
++        "@com_google_protobuf//src/google/protobuf:map_field_test",
++        # "@com_google_protobuf//src/google/protobuf:map_test", # needs access to source code
++        # "@com_google_protobuf//src/google/protobuf:message_unittest", # needs access to source code
++        "@com_google_protobuf//src/google/protobuf:no_field_presence_test",
++        "@com_google_protobuf//src/google/protobuf:port_test",
++        "@com_google_protobuf//src/google/protobuf:preserve_unknown_enum_test",
++        "@com_google_protobuf//src/google/protobuf:proto3_arena_lite_unittest",
++        "@com_google_protobuf//src/google/protobuf:proto3_arena_unittest",
++        "@com_google_protobuf//src/google/protobuf:proto3_lite_unittest",
++        "@com_google_protobuf//src/google/protobuf:reflection_mode_test",
++        "@com_google_protobuf//src/google/protobuf:reflection_ops_unittest",
++        "@com_google_protobuf//src/google/protobuf:repeated_field_reflection_unittest",
++        "@com_google_protobuf//src/google/protobuf:repeated_field_unittest",
++        "@com_google_protobuf//src/google/protobuf:retention_test",
++        "@com_google_protobuf//src/google/protobuf:string_block_test",
++        # "@com_google_protobuf//src/google/protobuf:text_format_unittest", # Needs access to source
++        # "@com_google_protobuf//src/google/protobuf:unknown_field_set_unittest",# Needs access to source
++        "@com_google_protobuf//src/google/protobuf:unredacted_debug_format_for_test_test",
++        "@com_google_protobuf//src/google/protobuf:varint_shuffle_test",
++        "@com_google_protobuf//src/google/protobuf:well_known_types_unittest",
++        "@com_google_protobuf//src/google/protobuf:wire_format_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler:code_generator_unittest",
++        # "@com_google_protobuf//src/google/protobuf/compiler:command_line_interface_unittest",  # Needs access to source
++        "@com_google_protobuf//src/google/protobuf/compiler:importer_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler:parser_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler:retention_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler:versions_test",
++        "@com_google_protobuf//src/google/protobuf/compiler/allowlists:allowlist_test",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:arena_ctor_visibility_test",
++        # "@com_google_protobuf//src/google/protobuf/compiler/cpp:bootstrap_unittest", # Needs access to source
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:copy_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:file_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:generator_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:message_size_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:metadata_test",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:move_unittest",
++        "@com_google_protobuf//src/google/protobuf/compiler/cpp:plugin_unittest",
++        # "@com_google_protobuf//src/google/protobuf/compiler/cpp:unittest", # Needs access to source
++        "@com_google_protobuf//src/google/protobuf/editions:defaults_test",
++        "@com_google_protobuf//src/google/protobuf/editions:generated_files_test",
++        "@com_google_protobuf//src/google/protobuf/editions:generated_reflection_test",
++        # "@com_google_protobuf//src/google/protobuf/io:io_test", # Needs access to source.
++        "@com_google_protobuf//src/google/protobuf/io:test_zero_copy_stream_test",
++        # "@com_google_protobuf//src/google/protobuf/io:win32_test",# Needs access to source.
++        "@com_google_protobuf//src/google/protobuf/io:zero_copy_sink_test",
++        "@com_google_protobuf//src/google/protobuf/json:json_test",
++        "@com_google_protobuf//src/google/protobuf/json:lexer_test",
++        "@com_google_protobuf//src/google/protobuf/json:zero_copy_buffered_stream_test",
++        "@com_google_protobuf//src/google/protobuf/stubs:stubs_test",
++        "@com_google_protobuf//src/google/protobuf/util:delimited_message_util_test",
++        "@com_google_protobuf//src/google/protobuf/util:field_comparator_test",
++        "@com_google_protobuf//src/google/protobuf/util:field_mask_util_test",
++        "@com_google_protobuf//src/google/protobuf/util:message_differencer_unittest",
++        "@com_google_protobuf//src/google/protobuf/util:time_util_test",
++        "@com_google_protobuf//src/google/protobuf/util:type_resolver_util_test",
++        "@com_google_protobuf//protos:protos_extension_lock_test",
++        "@com_google_protobuf//protos:protos_internal_test",
++        "@com_google_protobuf//protos:repeated_field_iterator_test",
++    ],
++)
++
++test_suite(
++    # Test suite for boring ssl, note that this brings in all the jdks and go toolchain.
++    # So we do not run this by default.
++    name = "boringssl_unit_tests",
++    tags = [""],
++    tests = [
++        "@boringssl//:crypto_test",
++        "@boringssl//:decrepit_test",
++        "@boringssl//:pki_test",
++        "@boringssl//:ssl_test",
++        "@boringssl//:urandom_test",
++    ],
++)
++
++test_suite(
++    name = "emulator_unit_tests",
++    tests = [
++        ":protobuf_unit_tests",
++        "//hardware/generic/goldfish/android:emulator_android_tests",
++        "//hardware/generic/goldfish/android/event-support:event-support-test",
++        "//hardware/generic/goldfish/emulator/adb/host:host_unitests",
++        "//hardware/generic/goldfish/emulator/adb/logger:logger_unitests",
++        "//hardware/generic/goldfish/emulator/android-grpc:android-grpc-unit-tests",
++        "//hardware/generic/goldfish/emulator/android-grpc/absl:translate_test",
++        "//hardware/generic/goldfish/emulator/android-grpc/services/emulator-controller/input:input_unittests",
++        "//hardware/generic/goldfish/emulator/android-grpc/services/emulator-controller/server:emulator-service_unittests",
++        "//hardware/generic/goldfish/emulator/cmdline:cmdline_unittests",
++        "//hardware/generic/goldfish/emulator/config:config_unittests",
++        "//hardware/generic/goldfish/emulator/crashreport:crashreport_test",
++        "//hardware/generic/goldfish/emulator/hal/bootproperties:bootproperties_unittests",
++        "//hardware/generic/goldfish/emulator/hal/clipboard:clipboard_unittests",
++        "//hardware/generic/goldfish/emulator/hal/display:display_unittests",
++        "//hardware/generic/goldfish/emulator/hal/gps:gps_unittests",
++        "//hardware/generic/goldfish/emulator/hal/guest-status:guest-status_unittests",
++        "//hardware/generic/goldfish/emulator/hal/sensors:sensors_unittests",
++        "//hardware/generic/goldfish/emulator/hal/vminterface:vminterface_unittests",
++        "//hardware/generic/goldfish/emulator/launcher:emulator_unittests",
++        "//hardware/generic/goldfish/emulator/libs:libs_unittests",
++        "@com_google_crashpad//:crashpad_tests",
++        "@libjpeg_turbo//:tjunittest",
++        "@libyuv//:libyuv_unittest",
++        "@pffft//:pffft_test",
++    ],
++)
+diff --git a/emulator/config/BUILD.bazel b/emulator/config/BUILD.bazel
+index ce1bb9d..9092fe6 100644
+--- a/emulator/config/BUILD.bazel
++++ b/emulator/config/BUILD.bazel
+@@ -1,12 +1,12 @@
+-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+-load("@rules_python//python:defs.bzl", "py_binary")
+-
+-py_binary(
+-    name = "gen-hw-config",
+-    srcs = ["src/android/goldfish/config/gen-hw-config.py"],
+-)
+-
+-# TODO(jansene): Port to host-common.
++load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
++load("@rules_python//python:defs.bzl", "py_binary")
++
++py_binary(
++    name = "gen-hw-config",
++    srcs = ["src/android/goldfish/config/gen-hw-config.py"],
++)
++
++# TODO(jansene): Port to host-common.
+ genrule(
+     name = "hw-config-gen",
+     srcs = ["data/hardware-properties.ini"],
+@@ -15,73 +15,79 @@ genrule(
+     tools = [":gen-hw-config"],
+ )
+ 
+-cc_library(
+-    name = "config",
+-    srcs = [
+-        "src/android/goldfish/config/avd.cpp",
+-        "src/android/goldfish/config/config_dirs.cpp",
+-        "src/android/goldfish/config/emulator_advertisement.cpp",
+-        "src/android/goldfish/config/hardware_config.cpp",
+-        "src/android/goldfish/config/keys.h",
+-    ],
+-    hdrs = [
+-        "include/android/goldfish/config/avd.h",
+-        "include/android/goldfish/config/config_dirs.h",
+-        "include/android/goldfish/config/emulator_advertisment.h",
+-        "include/android/goldfish/config/hardware_config.h",
+-        "include/android/goldfish/config/image_list.h",
+-    ],
+-    includes = [
+-        "include",
+-        "src",
+-    ],
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        "//hardware/generic/goldfish/android/files",
+-        "//hardware/generic/goldfish/android/sockets",
+-        "//hardware/generic/goldfish/android/system",
+-        "@aemu//base:aemu-base",
+-        "@com_google_absl//absl/container:flat_hash_map",
+-        "@com_google_absl//absl/log",
+-        "@com_google_absl//absl/log:absl_log",
+-    ],
++filegroup(
++    name = "hardware-properties",
++    srcs = ["data/hardware-properties.ini"],
++    visibility = ["//hardware/generic/goldfish/emulator:__pkg__"],
+ )
+ 
+ cc_library(
+-    name = "avd-test",
+-    testonly = True,
+-    hdrs = [
+-        "test/android/goldfish/config/avd-test.h",
+-        "test/android/goldfish/config/fake-avd.h",
+-    ],
+-    includes = ["test"],
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        ":config",
+-        "//hardware/generic/goldfish/android/system",
+-        "//hardware/generic/goldfish/android/system:test-headers",
+-        "@com_google_absl//absl/status:status_matchers",
+-        "@com_google_googletest//:gtest",
+-    ],
+-)
+-
+-cc_test(
+-    name = "config_unittests",
+-    size = "small",
+-    srcs = [
+-        "test/android/goldfish/config/avd_unittest.cpp",
+-        "test/android/goldfish/config/config_dirs_unittest.cpp",
+-    ],
+-    linkopts = select({
+-        "@platforms//os:macos": ["-undefined error"],
+-        "//conditions:default": [],
+-    }),
+-    deps = [
+-        ":avd-test",
+-        ":config",
+-        "//hardware/generic/goldfish/android/system",
+-        "//hardware/generic/goldfish/android/system:test-headers",
+-        "@com_google_absl//absl/status:status_matchers",
+-        "@com_google_googletest//:gtest_main",
+-    ],
+-)
++    name = "config",
++    srcs = [
++        "src/android/goldfish/config/avd.cpp",
++        "src/android/goldfish/config/config_dirs.cpp",
++        "src/android/goldfish/config/emulator_advertisement.cpp",
++        "src/android/goldfish/config/hardware_config.cpp",
++        "src/android/goldfish/config/keys.h",
++    ],
++    hdrs = [
++        "include/android/goldfish/config/avd.h",
++        "include/android/goldfish/config/config_dirs.h",
++        "include/android/goldfish/config/emulator_advertisment.h",
++        "include/android/goldfish/config/hardware_config.h",
++        "include/android/goldfish/config/image_list.h",
++    ],
++    includes = [
++        "include",
++        "src",
++    ],
++    visibility = ["//visibility:public"],
++    deps = [
++        "//hardware/generic/goldfish/android/files",
++        "//hardware/generic/goldfish/android/sockets",
++        "//hardware/generic/goldfish/android/system",
++        "@aemu//base:aemu-base",
++        "@com_google_absl//absl/container:flat_hash_map",
++        "@com_google_absl//absl/log",
++        "@com_google_absl//absl/log:absl_log",
++    ],
++)
++
++cc_library(
++    name = "avd-test",
++    testonly = True,
++    hdrs = [
++        "test/android/goldfish/config/avd-test.h",
++        "test/android/goldfish/config/fake-avd.h",
++    ],
++    includes = ["test"],
++    visibility = ["//visibility:public"],
++    deps = [
++        ":config",
++        "//hardware/generic/goldfish/android/system",
++        "//hardware/generic/goldfish/android/system:test-headers",
++        "@com_google_absl//absl/status:status_matchers",
++        "@com_google_googletest//:gtest",
++    ],
++)
++
++cc_test(
++    name = "config_unittests",
++    size = "small",
++    srcs = [
++        "test/android/goldfish/config/avd_unittest.cpp",
++        "test/android/goldfish/config/config_dirs_unittest.cpp",
++    ],
++    linkopts = select({
++        "@platforms//os:macos": ["-undefined error"],
++        "//conditions:default": [],
++    }),
++    deps = [
++        ":avd-test",
++        ":config",
++        "//hardware/generic/goldfish/android/system",
++        "//hardware/generic/goldfish/android/system:test-headers",
++        "@com_google_absl//absl/status:status_matchers",
++        "@com_google_googletest//:gtest_main",
++    ],
++)
+diff --git a/emulator/launcher/BUILD.bazel b/emulator/launcher/BUILD.bazel
+index acedc87..1a99018 100644
+--- a/emulator/launcher/BUILD.bazel
++++ b/emulator/launcher/BUILD.bazel
+@@ -1,217 +1,243 @@
+-load("@bazel_skylib//lib:selects.bzl", "selects")
+-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+-load("plugins.bzl", "collect_plugins")
+-load("version_info.bzl", "version_info_header")
+-
+-cc_library(
+-    name = "headers",
+-    srcs = [
+-        "include/android/goldfish/config/emulator.h",
+-        "include/android/goldfish/devices/device.h",
+-    ],
+-    includes = ["include"],
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        "//hardware/generic/goldfish/emulator/cmdline",
+-    ],
+-)
+-
+-cc_library(
+-    name = "bootconfig",
+-    srcs = [
+-        "src/android/goldfish/bootconfig.cpp",
+-    ],
+-    hdrs = [
+-        "src/android/goldfish/bootconfig.h",
+-    ],
+-    includes = ["src"],
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        "//hardware/generic/goldfish/android/system",
+-    ],
+-)
+-
+-cc_test(
+-    name = "bootconfig_test",
+-    srcs = ["test/android/goldfish/bootconfig_unittest.cpp"],
+-    deps = [
+-        ":bootconfig",
+-        "//hardware/generic/goldfish/android/logging:backend",
+-        "//hardware/generic/goldfish/android/system:test-headers",
+-        "@com_google_googletest//:gtest_main",
+-    ],
+-)
+-
+-cc_library(
+-    name = "emulator",
+-    srcs = ["src/android/goldfish/emulator.cpp"],
+-    # Qemu roms needed for unittests - Emulator check that it is available.
+-    data = ["//external/qemu:qemu-roms"],
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        "//hardware/generic/goldfish/android/system",
+-        "//hardware/generic/goldfish/emulator/cmdline",
+-        "//hardware/generic/goldfish/emulator/config",
+-        "//hardware/generic/goldfish/emulator/crashreport:detectors",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:audio_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:cpu_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:gpu_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:grpc_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:initrd_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:kernel_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:machine",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:memory_device",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:parameter_list",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:cache_drive",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:disk_drive",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:encryption_drive",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:sdcard_drive",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:user_data_drive",
+-        "@aemu//base:aemu-base",
+-        "@com_google_absl//absl/status:statusor",
+-        "@com_google_absl//absl/strings",
+-        "@com_google_absl//absl/strings:str_format",
+-    ] + select({
+-        "@platforms//os:windows": [
+-            "//hardware/generic/goldfish/android/windows/posix:compat",
+-        ],
+-        "//conditions:default": [],
+-    }),
+-)
+-
+-test_suite(
+-    name = "emulator_unittests",
+-    tests = [
+-        ":bootconfig_test",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:cpu_device_test",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:kernel_device_test",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:machine_test",
+-        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:disk_drive_test",
++load("@bazel_skylib//lib:selects.bzl", "selects")
++load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
++load("plugins.bzl", "collect_plugins")
++load("version_info.bzl", "version_info_header")
++
++cc_library(
++    name = "headers",
++    srcs = [
++        "include/android/goldfish/config/emulator.h",
++        "include/android/goldfish/devices/device.h",
++    ],
++    includes = ["include"],
++    visibility = ["//visibility:public"],
++    deps = [
++        "//hardware/generic/goldfish/emulator/cmdline",
++    ],
++)
++
++cc_library(
++    name = "bootconfig",
++    srcs = [
++        "src/android/goldfish/bootconfig.cpp",
++    ],
++    hdrs = [
++        "src/android/goldfish/bootconfig.h",
++    ],
++    includes = ["src"],
++    visibility = ["//visibility:public"],
++    deps = [
++        "//hardware/generic/goldfish/android/system",
++    ],
++)
++
++cc_test(
++    name = "bootconfig_test",
++    srcs = ["test/android/goldfish/bootconfig_unittest.cpp"],
++    deps = [
++        ":bootconfig",
++        "//hardware/generic/goldfish/android/logging:backend",
++        "//hardware/generic/goldfish/android/system:test-headers",
++        "@com_google_googletest//:gtest_main",
++    ],
++)
++
++cc_library(
++    name = "emulator",
++    srcs = ["src/android/goldfish/emulator.cpp"],
++    # Qemu roms needed for unittests - Emulator check that it is available.
++    data = ["//external/qemu:qemu-roms"],
++    visibility = ["//visibility:public"],
++    deps = [
++        "//hardware/generic/goldfish/android/system",
++        "//hardware/generic/goldfish/emulator/cmdline",
++        "//hardware/generic/goldfish/emulator/config",
++        "//hardware/generic/goldfish/emulator/crashreport:detectors",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:audio_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:cpu_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:gpu_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:grpc_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:initrd_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:kernel_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:machine",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:memory_device",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:parameter_list",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:cache_drive",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:disk_drive",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:encryption_drive",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:sdcard_drive",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:user_data_drive",
++        "@aemu//base:aemu-base",
++        "@com_google_absl//absl/status:statusor",
++        "@com_google_absl//absl/strings",
++        "@com_google_absl//absl/strings:str_format",
++    ] + select({
++        "@platforms//os:windows": [
++            "//hardware/generic/goldfish/android/windows/posix:compat",
++        ],
++        "//conditions:default": [],
++    }),
++)
++
++test_suite(
++    name = "emulator_unittests",
++    tests = [
++        ":bootconfig_test",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:cpu_device_test",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:kernel_device_test",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices:machine_test",
++        "//hardware/generic/goldfish/emulator/launcher/src/android/goldfish/devices/drives:disk_drive_test",
++    ],
++)
++
++selects.config_setting_group(
++    name = "darwin_aarch64",
++    match_all = [
++        "@platforms//os:macos",
++        "@platforms//cpu:aarch64",
++    ],
++)
++
++selects.config_setting_group(
++    name = "darwin_x86_64",
++    match_all = [
++        "@platforms//os:macos",
++        "@platforms//cpu:x86_64",
+     ],
+ )
+ 
+ selects.config_setting_group(
+-    name = "darwin_aarch64",
++    name = "windows_aarch64",
+     match_all = [
+-        "@platforms//os:macos",
++        "@platforms//os:windows",
+         "@platforms//cpu:aarch64",
+     ],
+ )
+ 
+ selects.config_setting_group(
+-    name = "darwin_x86_64",
++    name = "windows_x86_64",
+     match_all = [
+-        "@platforms//os:macos",
++        "@platforms//os:windows",
+         "@platforms//cpu:x86_64",
+     ],
+ )
+ 
+ collect_plugins(
+-    name = "plugins",
+-    output_dir = "plugins",
+-    plugins = [
+-        "//external/qemu:hw-display-virtio-gpu",
+-        "//external/qemu:hw-display-virtio-gpu-pci",
+-        "//external/qemu:hw-display-virtio-vga",
+-        "//external/qemu:hw-display-virtio-vga-gl",
+-        "//hardware/generic/goldfish/emulator/devices",
+-        "//hardware/generic/goldfish/emulator/plugin/avd",
+-        "//hardware/generic/goldfish/emulator/plugin/grpc",
+-        "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-aarch64",
++    name = "plugins",
++    output_dir = "plugins",
++    plugins = [
++        "//external/qemu:hw-display-virtio-gpu",
++        "//external/qemu:hw-display-virtio-gpu-pci",
++        "//external/qemu:hw-display-virtio-vga",
++        "//external/qemu:hw-display-virtio-vga-gl",
++        "//hardware/generic/goldfish/emulator/devices",
++        "//hardware/generic/goldfish/emulator/plugin/avd",
++        "//hardware/generic/goldfish/emulator/plugin/grpc",
++        "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-aarch64",
+         "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-riscv64",
+         "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-x86_64",
+     ] + select({
+-        "@platforms//os:windows": [
++        "windows_aarch64": [],
++        "windows_x86_64": [
+             "//external/qemu:accel-tcg-x86_64",
+         ],
+         "darwin_aarch64": [
+-            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
+-            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
+-            "//external/qemu:hw-display-virtio-gpu-rutabaga",
+-            "//prebuilts/android-emulator-build/common/vulkan:lib_darwin_aarch64",
+-            "//prebuilts/android-emulator-build/common/ANGLE:lib_darwin_aarch64",
+-        ],
+-        "darwin_x86_64": [
+-            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
+-            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
+-            "//external/qemu:hw-display-virtio-gpu-rutabaga",
+-        ],
+-        "@platforms//os:linux": [
+-            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
+-            "//external/qemu:accel-tcg-x86_64",
+-            "//external/qemu:audio-pa",
+-            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
+-            "//external/qemu:hw-display-virtio-gpu-rutabaga",
+-        ],
+-        "//conditions:default": [],
+-    }),
+-)
+-
+-collect_plugins(
+-    name = "vulkan_icds",
+-    output_dir = "plugins/lib64/vulkan",
+-    plugins = select({
+-        "darwin_aarch64": [
+-            "//prebuilts/android-emulator-build/common/vulkan:icds_darwin_aarch64",
+-        ],
+-        "//conditions:default": [],
+-    }),
+-)
+-
+-cc_binary(
+-    name = "goldfish",
+-    srcs = [
+-        "aemu_version.h",
+-        "src/android/goldfish/launcher.cpp",
+-    ],
++            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
++            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
++            "//external/qemu:hw-display-virtio-gpu-rutabaga",
++            "//prebuilts/android-emulator-build/common/vulkan:lib_darwin_aarch64",
++            "//prebuilts/android-emulator-build/common/ANGLE:lib_darwin_aarch64",
++        ],
++        "darwin_x86_64": [
++            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
++            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
++            "//external/qemu:hw-display-virtio-gpu-rutabaga",
++        ],
++        "@platforms//os:linux": [
++            "//external/crosvm/rutabaga_gfx/ffi:rutabaga_ffi",
++            "//external/qemu:accel-tcg-x86_64",
++            "//external/qemu:audio-pa",
++            "//external/qemu:hw-display-virtio-gpu-pci-rutabaga",
++            "//external/qemu:hw-display-virtio-gpu-rutabaga",
++        ],
++        "//conditions:default": [],
++    }),
++)
++
++collect_plugins(
++    name = "vulkan_icds",
++    output_dir = "plugins/lib64/vulkan",
++    plugins = select({
++        "darwin_aarch64": [
++            "//prebuilts/android-emulator-build/common/vulkan:icds_darwin_aarch64",
++        ],
++        "//conditions:default": [],
++    }),
++)
++
++cc_binary(
++    name = "goldfish",
++    srcs = [
++        "aemu_version.h",
++        "src/android/goldfish/launcher.cpp",
++    ],
+     data = [
+         ":plugins",
+         ":vulkan_icds",
+         "//external/qemu:qemu-img",
+         "//external/qemu:qemu-keymaps",
+         "//external/qemu:qemu-roms",
+-        "//external/qemu:qemu-system-aarch64",
+-        "//external/qemu:qemu-system-riscv64",
+-        "//external/qemu:qemu-system-x86_64",
+         "//hardware/generic/goldfish/emulator/android-grpc/security:unsecure-emulator-access",
+-    ],
+-    includes = [
+-        ".",
+-        "include",
+-        "src",
+-    ],
+-    linkopts = select({
+-        "@platforms//os:macos": ["-undefined error"],
+-        "//conditions:default": [],
++    ] + select({
++        "windows_aarch64": [
++            "//external/qemu:qemu-system-aarch64",
++        ],
++        "windows_x86_64": [
++            "//external/qemu:qemu-system-x86_64",
++        ],
++        "//conditions:default": [
++            "//external/qemu:qemu-system-aarch64",
++            "//external/qemu:qemu-system-riscv64",
++            "//external/qemu:qemu-system-x86_64",
++        ],
+     }),
+-    visibility = ["//visibility:public"],
+-    deps = [
+-        ":emulator",
+-        "//external/qemu:qemu-headers",
+-        "//hardware/generic/goldfish/android/cpu",
+-        "//hardware/generic/goldfish/android/filesystems",
+-        "//hardware/generic/goldfish/android/system",
+-        "//hardware/generic/goldfish/emulator/adb/secrets",
+-        "//hardware/generic/goldfish/emulator/cmdline",
+-        "//hardware/generic/goldfish/emulator/crashreport:init",
+-        "//hardware/generic/goldfish/third_party/json",
+-        "@aemu//base:aemu-base",
+-        "@com_google_absl//absl/flags:flag",
+-        "@com_google_absl//absl/flags:parse",
+-        "@com_google_absl//absl/log:initialize",
+-    ],
+-)
+-
+-version_info_header(
+-    name = "version_info",
+-    outs = "aemu_version.h",
+-    template = "src/version_template.h.in",
+-    version_info = "//hardware/generic/goldfish/emulator:aemu_version_info",
+-    visibility = ["//visibility:public"],
+-)
+-
+-cc_library(
+-    name = "aemu_version",
+-    hdrs = ["aemu_version.h"],
+-    visibility = ["//visibility:public"],
+-)
++    includes = [
++        ".",
++        "include",
++        "src",
++    ],
++    linkopts = select({
++        "@platforms//os:macos": ["-undefined error"],
++        "//conditions:default": [],
++    }),
++    visibility = ["//visibility:public"],
++    deps = [
++        ":emulator",
++        "//external/qemu:qemu-headers",
++        "//hardware/generic/goldfish/android/cpu",
++        "//hardware/generic/goldfish/android/filesystems",
++        "//hardware/generic/goldfish/android/system",
++        "//hardware/generic/goldfish/emulator/adb/secrets",
++        "//hardware/generic/goldfish/emulator/cmdline",
++        "//hardware/generic/goldfish/emulator/crashreport:init",
++        "//hardware/generic/goldfish/third_party/json",
++        "@aemu//base:aemu-base",
++        "@com_google_absl//absl/flags:flag",
++        "@com_google_absl//absl/flags:parse",
++        "@com_google_absl//absl/log:initialize",
++    ],
++)
++
++version_info_header(
++    name = "version_info",
++    outs = "aemu_version.h",
++    template = "src/version_template.h.in",
++    version_info = "//hardware/generic/goldfish/emulator:aemu_version_info",
++    visibility = ["//visibility:public"],
++)
++
++cc_library(
++    name = "aemu_version",
++    hdrs = ["aemu_version.h"],
++    visibility = ["//visibility:public"],
++)
+diff --git a/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp b/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
+index 24c08c7..c593e77 100644
+--- a/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
++++ b/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
+@@ -1,116 +1,116 @@
+-// Copyright 2024 The Android Open Source Project
+-//
+-// Licensed under the Apache License, Version 2.0 (the "License");
+-// you may not use this file except in compliance with the License.
+-// You may obtain a copy of the License at
+-//
+-// http://www.apache.org/licenses/LICENSE-2.0
+-//
+-// Unless required by applicable law or agreed to in writing, software
+-// distributed under the License is distributed on an "AS IS" BASIS,
+-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-// See the License for the specific language governing permissions and
+-// limitations under the License.
+-#include "cpu_device.h"
+-
+-#include <initializer_list>
+-#include <string>
+-#include <string_view>
+-
+-#include "absl/log/log.h"
+-#include "absl/status/status.h"
+-
+-#include "android/goldfish/config/avd.h"
+-#include "android/goldfish/config/emulator.h"
+-#include "android/goldfish/config/hardware_config.h"
+-#include "android/goldfish/cpu/CpuAccelerator.h"
+-#include "android/goldfish/devices/device.h"
+-
+-namespace android::goldfish {
+-absl::Status CpuDevice::initialize(const Emulator& emulator) {
+-    // TODO(jansene): do a series of checks.
+-    // TODO(invoking qemu --accel help will give supported hypervisors)
+-    // TODO(invoking qemu --cpu help will give supported cpus)
+-
+-    return absl::OkStatus();
+-}
+-
+-namespace {
+-Avd::CpuArchitecture the_forced_arch = Avd::CpuArchitecture::kUnknown;
+-
+-Avd::CpuArchitecture getHostArch() {
+-    if (the_forced_arch != Avd::CpuArchitecture::kUnknown) {
+-        return the_forced_arch;
+-    }
+-
+-#if defined(__arm64__)
++// Copyright 2024 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++#include "cpu_device.h"
++
++#include <initializer_list>
++#include <string>
++#include <string_view>
++
++#include "absl/log/log.h"
++#include "absl/status/status.h"
++
++#include "android/goldfish/config/avd.h"
++#include "android/goldfish/config/emulator.h"
++#include "android/goldfish/config/hardware_config.h"
++#include "android/goldfish/cpu/CpuAccelerator.h"
++#include "android/goldfish/devices/device.h"
++
++namespace android::goldfish {
++absl::Status CpuDevice::initialize(const Emulator& emulator) {
++    // TODO(jansene): do a series of checks.
++    // TODO(invoking qemu --accel help will give supported hypervisors)
++    // TODO(invoking qemu --cpu help will give supported cpus)
++
++    return absl::OkStatus();
++}
++
++namespace {
++Avd::CpuArchitecture the_forced_arch = Avd::CpuArchitecture::kUnknown;
++
++Avd::CpuArchitecture getHostArch() {
++    if (the_forced_arch != Avd::CpuArchitecture::kUnknown) {
++        return the_forced_arch;
++    }
++
++#if defined(__arm64__) || defined(__aarch64__) || defined(_M_ARM64)
+     return Avd::CpuArchitecture::kArm;
+-#elif defined(__x86_64__)
++#elif defined(__x86_64__) || defined(_M_X64)
+     return Avd::CpuArchitecture::kX86;
+ #else
+     return Avd::CpuArchitecture::kUnknown;
+-#endif
+-}
+-}  // namespace
+-
+-// static
+-void CpuDevice::forceHostArch_TestOnly(Avd::CpuArchitecture arch) {
+-    the_forced_arch = arch;
+-}
+-
+-std::vector<std::string> CpuDevice::getQemuParameters(const Emulator& emulator) const {
+-    const Avd& avd = emulator.avd();
+-    auto hw = avd.hw();
+-
+-    std::vector<std::string> params;
+-    params.insert(params.end(), {"-smp", std::to_string(hw.hw_cpu_ncore)});
+-
+-    auto target_arch = avd.detectArchitecture();
+-    {
+-        std::string cpu = "host";
+-        switch (target_arch) {
+-            case Avd::CpuArchitecture::kArm:
+-                cpu = "cortex-a53";
+-                break;
+-            case Avd::CpuArchitecture::kX86:
+-                cpu = "Snowridge";
+-                break;
+-            case Avd::CpuArchitecture::kRiscV:
+-            case Avd::CpuArchitecture::kUnknown:
+-            default:
+-                break;
+-        }
+-        params.insert(params.end(), {"-cpu", cpu});
+-    }
+-
+-    {
+-        auto supported = GetCurrentCpuAccelerator();
+-        if (emulator.opts().no_accel) {
+-            LOG(WARNING) << "-no-accel option passed so forcing TCG. This will "
+-                         << "result in a very slow emulator!";
+-            supported = CPU_ACCELERATOR_NONE;
+-        }
+-        if (char* accel = emulator.opts().accel; accel && std::string(accel) == "off") {
+-            LOG(WARNING) << "-accel off option passed so forcing TCG. This will "
+-                         << "result in a very slow emulator!";
+-            supported = CPU_ACCELERATOR_NONE;
+-        }
+-        if (target_arch != getHostArch()) {
+-            LOG(WARNING) << "target arch does not match host arch so forcing TCG. "
+-                         << "This will result in a very slow emulator!";
+-            supported = CPU_ACCELERATOR_NONE;
+-        }
+-
+-        std::string accel = "tcg";
+-        if (supported != CPU_ACCELERATOR_NONE) {
+-            accel = CpuAcceleratorToString(supported);
+-        } else {
+-            LOG(WARNING) << "Using TCG, which is not going to be fast!";
+-        }
+-        params.insert(params.end(), {"-accel", accel});
+-    }
+-
+-    return params;
+-}
+-
+-}  // namespace android::goldfish
+\ No newline at end of file
++#endif
++}
++}  // namespace
++
++// static
++void CpuDevice::forceHostArch_TestOnly(Avd::CpuArchitecture arch) {
++    the_forced_arch = arch;
++}
++
++std::vector<std::string> CpuDevice::getQemuParameters(const Emulator& emulator) const {
++    const Avd& avd = emulator.avd();
++    auto hw = avd.hw();
++
++    std::vector<std::string> params;
++    params.insert(params.end(), {"-smp", std::to_string(hw.hw_cpu_ncore)});
++
++    auto target_arch = avd.detectArchitecture();
++    {
++        std::string cpu = "host";
++        switch (target_arch) {
++            case Avd::CpuArchitecture::kArm:
++                cpu = "cortex-a53";
++                break;
++            case Avd::CpuArchitecture::kX86:
++                cpu = "Snowridge";
++                break;
++            case Avd::CpuArchitecture::kRiscV:
++            case Avd::CpuArchitecture::kUnknown:
++            default:
++                break;
++        }
++        params.insert(params.end(), {"-cpu", cpu});
++    }
++
++    {
++        auto supported = GetCurrentCpuAccelerator();
++        if (emulator.opts().no_accel) {
++            LOG(WARNING) << "-no-accel option passed so forcing TCG. This will "
++                         << "result in a very slow emulator!";
++            supported = CPU_ACCELERATOR_NONE;
++        }
++        if (char* accel = emulator.opts().accel; accel && std::string(accel) == "off") {
++            LOG(WARNING) << "-accel off option passed so forcing TCG. This will "
++                         << "result in a very slow emulator!";
++            supported = CPU_ACCELERATOR_NONE;
++        }
++        if (target_arch != getHostArch()) {
++            LOG(WARNING) << "target arch does not match host arch so forcing TCG. "
++                         << "This will result in a very slow emulator!";
++            supported = CPU_ACCELERATOR_NONE;
++        }
++
++        std::string accel = "tcg";
++        if (supported != CPU_ACCELERATOR_NONE) {
++            accel = CpuAcceleratorToString(supported);
++        } else {
++            LOG(WARNING) << "Using TCG, which is not going to be fast!";
++        }
++        params.insert(params.end(), {"-accel", accel});
++    }
++
++    return params;
++}
++
++}  // namespace android::goldfish
+diff --git a/emulator/package.xml b/emulator/package.xml
+new file mode 100644
+index 0000000..b882b8a
+--- /dev/null
++++ b/emulator/package.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<ns2:repository
++  xmlns:ns2="http://schemas.android.com/repository/android/generic/02"
++  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
++  <license id="android-sdk-license" type="text">Android SDK License. Accept locally with sdkmanager before use.</license>
++  <localPackage path="emulator" obsolete="false">
++    <type-details xsi:type="ns2:genericDetailsType"/>
++    <revision>
++      <major>99</major>
++      <minor>1</minor>
++      <micro>1</micro>
++    </revision>
++    <display-name>Android Emulator</display-name>
++    <uses-license ref="android-sdk-license"/>
++  </localPackage>
++</ns2:repository>
+diff --git a/emulator/source.properties b/emulator/source.properties
+new file mode 100644
+index 0000000..886ed43
+--- /dev/null
++++ b/emulator/source.properties
+@@ -0,0 +1,4 @@
++Pkg.Path=emulator
++Pkg.Desc=Android Emulator
++Pkg.Revision=99.1.1
++Pkg.BuildId=developer
