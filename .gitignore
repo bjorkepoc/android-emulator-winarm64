@@ -5,6 +5,7 @@ artifacts/
 # Large upstream source checkouts are synced from pinned primary sources.
 third_party/aosp/
 third_party/git-repo/
+third_party/TRACE_FILE
 
 # Local Android/QEMU state
 *.img

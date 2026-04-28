@@ -9,7 +9,16 @@ param(
     [string]$Tag = "default",
     [string]$Abi = "arm64-v8a",
     [string]$LogDir,
-    [int]$BootSeconds = 90
+    [int]$BootSeconds = 90,
+    [ValidateSet("pipe", "virtio-gpu-pipe")]
+    [string]$GlTransport = "pipe",
+    [ValidateSet("", "angle")]
+    [string]$HardwareEgl = "",
+    [ValidateSet("virtio-gpu-pci", "virtio-gpu-gl-pci")]
+    [string]$GpuDevice = "virtio-gpu-pci",
+    [switch]$GpuBlob,
+    [switch]$GpuVenus,
+    [switch]$EglHeadlessDisplay
 )
 
 $ErrorActionPreference = "Stop"
@@ -174,12 +183,15 @@ foreach ($qemuPathValue in @(
     @{ Name = "vendor"; Value = $vendor },
     @{ Name = "userdata"; Value = $userdata },
     @{ Name = "cache"; Value = $cache },
-    @{ Name = "logcat"; Value = $logcat }
+    @{ Name = "logcat"; Value = $logcat },
+    @{ Name = "GlTransport"; Value = $GlTransport },
+    @{ Name = "HardwareEgl"; Value = $HardwareEgl },
+    @{ Name = "GpuDevice"; Value = $GpuDevice }
 )) {
     Assert-QemuOptionValue -Name $qemuPathValue.Name -Value $qemuPathValue.Value
 }
 
-$append = @(
+$appendItems = @(
     "8250.nr_uarts=1",
     "loglevel=7",
     "printk.devkmsg=on",
@@ -202,8 +214,8 @@ $append = @(
     "androidboot.qemu.settings.system.screen_off_timeout=2147483647",
     "androidboot.veritymode=enforcing",
     "androidboot.qemu.vsync=60",
-    "androidboot.qemu.gltransport.name=pipe",
-    "androidboot.hardware.gltransport=pipe",
+    "androidboot.qemu.gltransport.name=$GlTransport",
+    "androidboot.hardware.gltransport=$GlTransport",
     "androidboot.qemu.gltransport.drawFlushInterval=800",
     "androidboot.opengles.version=131072",
     "androidboot.debug.hwui.renderer=skiagl",
@@ -218,7 +230,26 @@ $append = @(
     "androidboot.qemu.avd_name=winarm64_direct",
     "androidboot.config.low_ram=false",
     "qemu=1"
-) -join " "
+)
+if (-not [string]::IsNullOrWhiteSpace($HardwareEgl)) {
+    $appendItems += "androidboot.hardwareegl=$HardwareEgl"
+}
+$append = $appendItems -join " "
+
+$displayArgs = if ($EglHeadlessDisplay) {
+    @("-display", "egl-headless,gl=on", "-serial", "stdio", "-monitor", "none")
+} else {
+    @("-nographic")
+}
+
+$gpuOptions = @($GpuDevice, "xres=1080", "yres=1920", "hostmem=256M")
+if ($GpuBlob) {
+    $gpuOptions += "blob=on"
+}
+if ($GpuVenus) {
+    $gpuOptions += "venus=on"
+}
+$gpuDeviceArg = $gpuOptions -join ","
 
 $args = @(
     "-accel", "whpx",
@@ -226,7 +257,6 @@ $args = @(
     "-cpu", "host",
     "-smp", "4",
     "-m", "2048M",
-    "-nographic",
     "-no-reboot",
     "-kernel", $kernel,
     "-initrd", $ramdisk,
@@ -245,7 +275,7 @@ $args = @(
     "-device", "virtio-blk-device,drive=vendor,serial=vendor",
     "-drive", "if=none,id=cache,file=$cache,format=raw",
     "-device", "virtio-blk-device,drive=cache,serial=cache",
-    "-device", "virtio-gpu-pci,xres=1080,yres=1920,hostmem=256M",
+    "-device", $gpuDeviceArg,
     "-device", "virtio-serial-pci,ioeventfd=off",
     "-chardev", "null,id=forhvc0",
     "-device", "virtconsole,chardev=forhvc0,nr=0",
@@ -256,8 +286,10 @@ $args = @(
     "-netdev", "user,id=mynet,restrict=on,hostfwd=tcp:127.0.0.1:5555-:5555",
     "-device", "virtio-net-pci,netdev=mynet"
 )
+$args = $args[0..9] + $displayArgs + $args[10..($args.Count - 1)]
 
 Write-Host "Starting direct Android QEMU probe for $BootSeconds seconds."
+Write-Host "graphics: gltransport=$GlTransport hardwareegl=$HardwareEgl gpu=$gpuDeviceArg egl-headless=$($EglHeadlessDisplay.IsPresent)"
 Write-Host "stdout: $stdout"
 Write-Host "stderr: $stderr"
 Write-Host "logcat: $logcat"

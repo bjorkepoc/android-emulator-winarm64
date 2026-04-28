@@ -42,15 +42,15 @@ function Resolve-QemuPath {
         $candidates.Add($ExplicitPath)
     }
 
-    $fromPath = Get-Command -Name 'qemu-system-aarch64.exe' -ErrorAction SilentlyContinue
-    if ($fromPath) {
-        $candidates.Add($fromPath.Source)
-    }
-
     foreach ($root in @($env:MSYS2_ROOT, 'C:\msys64', 'C:\msys2')) {
         if ($root) {
             $candidates.Add((Join-Path $root 'clangarm64\bin\qemu-system-aarch64.exe'))
         }
+    }
+
+    $fromPath = Get-Command -Name 'qemu-system-aarch64.exe' -ErrorAction SilentlyContinue
+    if ($fromPath) {
+        $candidates.Add($fromPath.Source)
     }
 
     foreach ($candidate in $candidates | Select-Object -Unique) {

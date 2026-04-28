@@ -6,6 +6,8 @@ param(
     [string]$ManifestRevision,
     [string]$ManifestUrl = "https://android.googlesource.com/platform/manifest",
     [string]$ManifestName = "default.xml",
+    [string]$RepoRev = "baa281d99e59dbf1447524e6fd95b384cadbc06e",
+    [string]$RepoLauncherPath,
     [string]$Groups = "default,platform-windows",
     [ValidateRange(1, 64)]
     [int]$Jobs = 4,
@@ -13,8 +15,15 @@ param(
     [int]$Depth = 1,
     [switch]$NoPartialClone,
     [string]$CloneFilter = "blob:none",
+    [switch]$NoWorktree,
     [switch]$InitOnly,
     [switch]$RunSync,
+    [switch]$ValidateWorkspace,
+    [switch]$CheckGoldfishPatch,
+    [switch]$ApplyGoldfishPatch,
+    [switch]$ShowBuildCommands,
+    [string]$GoldfishPatchPath,
+    [switch]$SkipRemoteManifestCheck,
     [switch]$Force
 )
 
@@ -31,6 +40,9 @@ $KnownProjectPins = @{
     "platform/hardware/generic/goldfish" = "fa9fa135289860ecb70eba6fe0c138763675b83c"
 }
 
+$script:Issues = New-Object System.Collections.Generic.List[string]
+$script:Warnings = New-Object System.Collections.Generic.List[string]
+
 if (-not $ManifestRevision) {
     $ManifestRevision = $KnownManifestPins[$ManifestBranch]
 }
@@ -45,6 +57,39 @@ function Write-Warn {
     Write-Host ("[WARN] {0}" -f $Message) -ForegroundColor Yellow
 }
 
+function Write-CheckResult {
+    param(
+        [string]$Name,
+        [ValidateSet("OK", "WARN", "MISSING", "BLOCKED")]
+        [string]$Status,
+        [string]$Detail,
+        [string]$Suggestion
+    )
+
+    $color = "Green"
+    if ($Status -eq "WARN") {
+        $color = "Yellow"
+    }
+    elseif ($Status -eq "MISSING" -or $Status -eq "BLOCKED") {
+        $color = "Red"
+    }
+
+    Write-Host ("[{0}] {1}" -f $Status, $Name) -ForegroundColor $color
+    if ($Detail) {
+        Write-Host ("    {0}" -f $Detail)
+    }
+    if ($Suggestion) {
+        Write-Host ("    Next: {0}" -f $Suggestion)
+    }
+
+    if ($Status -eq "WARN") {
+        $script:Warnings.Add($Name) | Out-Null
+    }
+    elseif ($Status -eq "MISSING" -or $Status -eq "BLOCKED") {
+        $script:Issues.Add($Name) | Out-Null
+    }
+}
+
 function Resolve-Tool {
     param([string[]]$Names)
 
@@ -52,6 +97,72 @@ function Resolve-Tool {
         $command = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($command) {
             return $command.Source
+        }
+    }
+
+    if ($env:LOCALAPPDATA) {
+        $wingetRoot = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
+        if (Test-Path -LiteralPath $wingetRoot -PathType Container) {
+            foreach ($name in $Names) {
+                $match = Get-ChildItem -LiteralPath $wingetRoot -Recurse -Filter $name -File -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                if ($match) {
+                    return $match.FullName
+                }
+            }
+        }
+    }
+
+    return $null
+}
+
+function Resolve-FullPath {
+    param([string]$Path)
+
+    return [System.IO.Path]::GetFullPath($Path)
+}
+
+function Resolve-GoldfishPatchPath {
+    param([string]$Path)
+
+    if ($Path) {
+        return (Resolve-FullPath -Path $Path)
+    }
+
+    return (Join-Path (Get-ProjectRoot) "patches\goldfish-windows-arm64.patch")
+}
+
+function Resolve-RepoInvocation {
+    $candidates = @()
+    if ($RepoLauncherPath) {
+        $candidates += $RepoLauncherPath
+    }
+    $candidates += (Join-Path (Get-ProjectRoot) "third_party\git-repo\repo")
+
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $python = Resolve-Tool -Names @("python.exe", "python")
+            if (-not $python) {
+                throw "Python was not found on PATH; it is required to run the local repo launcher at $candidate."
+            }
+
+            $resolved = (Resolve-Path -LiteralPath $candidate).Path
+            return [pscustomobject]@{
+                Command = $python
+                PrefixArgs = @($resolved)
+                DisplayCommand = "python"
+                DisplayPrefixArgs = @($resolved)
+            }
+        }
+    }
+
+    $repo = Resolve-Tool -Names @("repo", "repo.exe", "repo.cmd", "repo.bat")
+    if ($repo) {
+        return [pscustomobject]@{
+            Command = $repo
+            PrefixArgs = @()
+            DisplayCommand = "repo"
+            DisplayPrefixArgs = @()
         }
     }
 
@@ -75,6 +186,12 @@ function Format-CommandLine {
     }
 
     return ($parts -join " ")
+}
+
+function Format-PowerShellLiteral {
+    param([string]$Value)
+
+    return ("'{0}'" -f ($Value -replace "'", "''"))
 }
 
 function Invoke-Logged {
@@ -118,6 +235,49 @@ function Get-GitRemoteHead {
     return ($line -split "\s+")[0]
 }
 
+function Invoke-GitCapture {
+    param(
+        [string]$Git,
+        [string]$RepositoryRoot,
+        [string[]]$Arguments
+    )
+
+    $oldErrorActionPreference = $ErrorActionPreference
+    $hadNativeErrorPreference = Test-Path Variable:\PSNativeCommandUseErrorActionPreference
+    if ($hadNativeErrorPreference) {
+        $oldNativeErrorPreference = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+
+    try {
+        $ErrorActionPreference = "Continue"
+        $output = & $Git -C $RepositoryRoot @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $oldErrorActionPreference
+        if ($hadNativeErrorPreference) {
+            $PSNativeCommandUseErrorActionPreference = $oldNativeErrorPreference
+        }
+    }
+
+    return [pscustomobject]@{
+        Ok = ($exitCode -eq 0)
+        ExitCode = $exitCode
+        Output = (($output | ForEach-Object { $_.ToString() }) -join "`n").Trim()
+    }
+}
+
+function Get-FirstOutputLine {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return "No command output."
+    }
+
+    return (($Text -split "\r?\n") | Select-Object -First 1)
+}
+
 function Assert-WorkspacePath {
     param(
         [string]$Path,
@@ -144,6 +304,349 @@ function Assert-WorkspacePath {
 
 function Get-ProjectRoot {
     return (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+}
+
+function Test-WorkspacePath {
+    param(
+        [string]$Workspace,
+        [string]$Name,
+        [string]$RelativePath,
+        [string]$Suggestion,
+        [switch]$Required
+    )
+
+    $fullPath = Join-Path $Workspace $RelativePath
+    $ok = Test-Path -LiteralPath $fullPath
+    if ($ok) {
+        Write-CheckResult -Name $Name -Status "OK" -Detail $fullPath -Suggestion $null
+        return $true
+    }
+
+    $status = if ($Required) { "MISSING" } else { "WARN" }
+    Write-CheckResult -Name $Name -Status $status -Detail $fullPath -Suggestion $Suggestion
+    return $false
+}
+
+function Test-AnyWorkspacePath {
+    param(
+        [string]$Workspace,
+        [string]$Name,
+        [string[]]$RelativePaths,
+        [string]$Suggestion
+    )
+
+    foreach ($relativePath in $RelativePaths) {
+        $fullPath = Join-Path $Workspace $relativePath
+        if (Test-Path -LiteralPath $fullPath) {
+            Write-CheckResult -Name $Name -Status "OK" -Detail $fullPath -Suggestion $null
+            return $true
+        }
+    }
+
+    Write-CheckResult -Name $Name -Status "MISSING" -Detail ("Checked: {0}" -f ($RelativePaths -join ", ")) -Suggestion $Suggestion
+    return $false
+}
+
+function Test-WorkspaceGitProject {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$Name,
+        [string]$RelativePath,
+        [string]$ExpectedRevision
+    )
+
+    $projectPath = Join-Path $Workspace $RelativePath
+    if (-not (Test-Path -LiteralPath $projectPath -PathType Container)) {
+        Write-CheckResult -Name $Name -Status "MISSING" -Detail $projectPath -Suggestion "Run repo sync with groups that include platform-windows, then re-run validation."
+        return $false
+    }
+
+    $inside = Invoke-GitCapture -Git $Git -RepositoryRoot $projectPath -Arguments @("rev-parse", "--is-inside-work-tree")
+    if (-not $inside.Ok) {
+        Write-CheckResult -Name $Name -Status "BLOCKED" -Detail ("Present but not a Git checkout: {0}" -f $projectPath) -Suggestion "Re-sync this project with repo sync."
+        return $false
+    }
+
+    $head = Invoke-GitCapture -Git $Git -RepositoryRoot $projectPath -Arguments @("rev-parse", "HEAD")
+    if (-not $head.Ok) {
+        Write-CheckResult -Name $Name -Status "BLOCKED" -Detail (Get-FirstOutputLine -Text $head.Output) -Suggestion "Check the repo checkout state for this project."
+        return $false
+    }
+
+    $headText = $head.Output.Trim()
+    if ($ExpectedRevision -and $headText -ne $ExpectedRevision) {
+        Write-CheckResult -Name $Name -Status "BLOCKED" -Detail ("HEAD={0}; expected pinned emu-dev revision {1}" -f $headText, $ExpectedRevision) -Suggestion "Use a separate workspace for other branches, or update this repository's pins intentionally."
+        return $false
+    }
+
+    Write-CheckResult -Name $Name -Status "OK" -Detail ("{0} at {1}" -f $projectPath, $headText) -Suggestion $null
+
+    $status = Invoke-GitCapture -Git $Git -RepositoryRoot $projectPath -Arguments @("status", "--short")
+    if ($status.Ok -and $status.Output) {
+        Write-CheckResult -Name ("{0} working tree" -f $Name) -Status "WARN" -Detail "Local changes are present; keep or commit them intentionally before comparing build failures." -Suggestion $null
+    }
+
+    return $true
+}
+
+function Test-ProjectListEntry {
+    param(
+        [string[]]$ProjectList,
+        [string]$ProjectPath
+    )
+
+    return ($ProjectList -contains $ProjectPath)
+}
+
+function Test-AospWorkspace {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$ExpectedManifestRevision
+    )
+
+    $startIssues = $script:Issues.Count
+
+    Write-Host ""
+    Write-Info "Validating full AOSP emulator workspace checkout"
+
+    if (-not (Test-Path -LiteralPath $Workspace -PathType Container)) {
+        Write-CheckResult -Name "Workspace root" -Status "MISSING" -Detail $Workspace -Suggestion "Run this helper with -InitOnly, then -RunSync."
+        return $false
+    }
+    Write-CheckResult -Name "Workspace root" -Status "OK" -Detail $Workspace -Suggestion $null
+
+    $repoDir = Join-Path $Workspace ".repo"
+    if (-not (Test-Path -LiteralPath $repoDir -PathType Container)) {
+        Write-CheckResult -Name "repo metadata" -Status "MISSING" -Detail $repoDir -Suggestion "Run repo init through this helper before validating the workspace."
+        return $false
+    }
+    Write-CheckResult -Name "repo metadata" -Status "OK" -Detail $repoDir -Suggestion $null
+
+    Test-WorkspacePath -Workspace $Workspace -Name "manifest checkout" -RelativePath ".repo\manifests" -Suggestion "Run repo init through this helper." -Required | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "active manifest" -RelativePath ".repo\manifest.xml" -Suggestion "Run repo init, or repair the .repo manifest symlink/file." -Required | Out-Null
+
+    $manifestRepo = Join-Path $Workspace ".repo\manifests"
+    if (Test-Path -LiteralPath $manifestRepo -PathType Container) {
+        $manifestHead = Invoke-GitCapture -Git $Git -RepositoryRoot $manifestRepo -Arguments @("rev-parse", "HEAD")
+        if ($manifestHead.Ok) {
+            $manifestHeadText = $manifestHead.Output.Trim()
+            if ($ExpectedManifestRevision -and $manifestHeadText -ne $ExpectedManifestRevision) {
+                Write-CheckResult -Name "manifest pin" -Status "BLOCKED" -Detail ("HEAD={0}; expected {1}" -f $manifestHeadText, $ExpectedManifestRevision) -Suggestion "Re-run sync against the pinned branch/revision, or update the pin intentionally."
+            }
+            else {
+                Write-CheckResult -Name "manifest pin" -Status "OK" -Detail $manifestHeadText -Suggestion $null
+            }
+        }
+        else {
+            Write-CheckResult -Name "manifest pin" -Status "BLOCKED" -Detail (Get-FirstOutputLine -Text $manifestHead.Output) -Suggestion "Check .repo\manifests before building."
+        }
+    }
+
+    $projectListPath = Join-Path $Workspace ".repo\project.list"
+    if (Test-Path -LiteralPath $projectListPath -PathType Leaf) {
+        $projectList = Get-Content -LiteralPath $projectListPath -ErrorAction SilentlyContinue
+        foreach ($projectPath in @("external/qemu", "hardware/generic/goldfish")) {
+            if (Test-ProjectListEntry -ProjectList $projectList -ProjectPath $projectPath) {
+                Write-CheckResult -Name ("repo project {0}" -f $projectPath) -Status "OK" -Detail $projectListPath -Suggestion $null
+            }
+            else {
+                Write-CheckResult -Name ("repo project {0}" -f $projectPath) -Status "MISSING" -Detail $projectListPath -Suggestion "Re-run repo init/sync with --groups=default,platform-windows."
+            }
+        }
+    }
+    else {
+        Write-CheckResult -Name "repo project list" -Status "WARN" -Detail $projectListPath -Suggestion "repo sync usually writes this file; missing project checks will fall back to paths."
+    }
+
+    Test-WorkspaceGitProject -Git $Git -Workspace $Workspace -Name "platform/external/qemu" -RelativePath "external\qemu" -ExpectedRevision $KnownProjectPins["platform/external/qemu"] | Out-Null
+    Test-WorkspaceGitProject -Git $Git -Workspace $Workspace -Name "platform/hardware/generic/goldfish" -RelativePath "hardware\generic\goldfish" -ExpectedRevision $KnownProjectPins["platform/hardware/generic/goldfish"] | Out-Null
+
+    Test-AnyWorkspacePath -Workspace $Workspace -Name "Bazel workspace marker" -RelativePaths @("WORKSPACE.bazel", "WORKSPACE", "MODULE.bazel") -Suggestion "The checkout does not look like a Bazel-capable emulator workspace." | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "Bazel toolchain versions" -RelativePath "build\bazel\toolchains\tool_versions.json" -Suggestion "Re-sync build/bazel projects from the emulator manifest." -Required | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "Goldfish release BUILD" -RelativePath "hardware\generic\goldfish\emulator\BUILD.bazel" -Suggestion "Re-sync platform/hardware/generic/goldfish." -Required | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "Goldfish launcher BUILD" -RelativePath "hardware\generic\goldfish\emulator\launcher\BUILD.bazel" -Suggestion "Re-sync platform/hardware/generic/goldfish." -Required | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "QEMU Bazel export" -RelativePath "external\qemu\BUILD.bazel" -Suggestion "Re-sync platform/external/qemu." -Required | Out-Null
+    Test-WorkspacePath -Workspace $Workspace -Name "QEMU Windows x64 platform export" -RelativePath "external\qemu\platform\BUILD.windows-amd64" -Suggestion "The normal Windows export is missing; repo sync may be incomplete." -Required | Out-Null
+
+    $qemuArm64Platform = Join-Path $Workspace "external\qemu\platform\BUILD.windows-arm64"
+    if (Test-Path -LiteralPath $qemuArm64Platform -PathType Leaf) {
+        Write-CheckResult -Name "QEMU Windows ARM64 platform export" -Status "OK" -Detail $qemuArm64Platform -Suggestion $null
+    }
+    else {
+        Write-CheckResult -Name "QEMU Windows ARM64 platform export" -Status "BLOCKED" -Detail $qemuArm64Platform -Suggestion "Generate and merge external/qemu/platform/BUILD.windows-arm64 before expecting the Windows ARM64 release target to pass."
+    }
+
+    Test-WorkspacePath -Workspace $Workspace -Name "Android emulator prebuilts" -RelativePath "prebuilts\android-emulator-build\common" -Suggestion "Re-run repo init/sync with platform-windows groups enabled." -Required | Out-Null
+
+    $bazelisk = Resolve-Tool -Names @("bazelisk.exe", "bazelisk.cmd", "bazelisk")
+    $bazel = Resolve-Tool -Names @("bazel.exe", "bazel.cmd", "bazel")
+    if ($bazelisk) {
+        Write-CheckResult -Name "Bazelisk" -Status "OK" -Detail $bazelisk -Suggestion $null
+    }
+    elseif ($bazel) {
+        Write-CheckResult -Name "Bazel" -Status "WARN" -Detail $bazel -Suggestion "Install Bazelisk so the workspace can honor pinned Bazel versions automatically."
+    }
+    else {
+        Write-CheckResult -Name "Bazelisk or Bazel" -Status "MISSING" -Detail "No bazelisk.exe or bazel.exe was found on PATH." -Suggestion "Install Bazelisk, then open a new shell and re-run validation."
+    }
+
+    $repoInvocation = Resolve-RepoInvocation
+    if ($repoInvocation) {
+        $detail = Format-CommandLine -Command $repoInvocation.DisplayCommand -Arguments $repoInvocation.DisplayPrefixArgs
+        Write-CheckResult -Name "repo tool" -Status "OK" -Detail $detail -Suggestion $null
+    }
+    else {
+        Write-CheckResult -Name "repo tool" -Status "MISSING" -Detail "repo was not found on PATH and no local launcher was found." -Suggestion "Fetch pinned git-repo into third_party\git-repo or pass -RepoLauncherPath."
+    }
+
+    $longPaths = & $Git config --global --get core.longpaths 2>$null
+    if ($LASTEXITCODE -eq 0 -and $longPaths -and $longPaths.Trim() -eq "true") {
+        Write-CheckResult -Name "Git core.longpaths" -Status "OK" -Detail "global core.longpaths=true" -Suggestion $null
+    }
+    else {
+        Write-CheckResult -Name "Git core.longpaths" -Status "WARN" -Detail "global core.longpaths is not true." -Suggestion "Run: git config --global core.longpaths true"
+    }
+
+    return ($script:Issues.Count -eq $startIssues)
+}
+
+function Get-GoldfishPatchState {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$PatchPath
+    )
+
+    $goldfishRoot = Join-Path $Workspace "hardware\generic\goldfish"
+    if (-not (Test-Path -LiteralPath $PatchPath -PathType Leaf)) {
+        Write-CheckResult -Name "Goldfish Windows ARM64 patch file" -Status "MISSING" -Detail $PatchPath -Suggestion "Run from this repository, or pass -GoldfishPatchPath explicitly."
+        return [pscustomobject]@{ State = "Missing"; GoldfishRoot = $goldfishRoot }
+    }
+    Write-CheckResult -Name "Goldfish Windows ARM64 patch file" -Status "OK" -Detail $PatchPath -Suggestion $null
+
+    if (-not (Test-Path -LiteralPath $goldfishRoot -PathType Container)) {
+        Write-CheckResult -Name "Goldfish project checkout" -Status "MISSING" -Detail $goldfishRoot -Suggestion "Run repo sync before checking or applying the patch."
+        return [pscustomobject]@{ State = "Missing"; GoldfishRoot = $goldfishRoot }
+    }
+
+    $inside = Invoke-GitCapture -Git $Git -RepositoryRoot $goldfishRoot -Arguments @("rev-parse", "--is-inside-work-tree")
+    if (-not $inside.Ok) {
+        Write-CheckResult -Name "Goldfish project checkout" -Status "BLOCKED" -Detail "Path exists but is not a Git checkout." -Suggestion "Repair or re-sync hardware/generic/goldfish."
+        return [pscustomobject]@{ State = "Blocked"; GoldfishRoot = $goldfishRoot }
+    }
+
+    $forward = Invoke-GitCapture -Git $Git -RepositoryRoot $goldfishRoot -Arguments @("apply", "--check", $PatchPath)
+    if ($forward.Ok) {
+        Write-CheckResult -Name "Goldfish patch status" -Status "OK" -Detail "Patch is not applied and is cleanly applicable." -Suggestion $null
+        return [pscustomobject]@{ State = "Applicable"; GoldfishRoot = $goldfishRoot }
+    }
+
+    $reverse = Invoke-GitCapture -Git $Git -RepositoryRoot $goldfishRoot -Arguments @("apply", "--reverse", "--check", $PatchPath)
+    if ($reverse.Ok) {
+        Write-CheckResult -Name "Goldfish patch status" -Status "OK" -Detail "Patch is already applied." -Suggestion $null
+        return [pscustomobject]@{ State = "Applied"; GoldfishRoot = $goldfishRoot }
+    }
+
+    $detail = "Forward check: {0}; reverse check: {1}" -f (Get-FirstOutputLine -Text $forward.Output), (Get-FirstOutputLine -Text $reverse.Output)
+    Write-CheckResult -Name "Goldfish patch status" -Status "BLOCKED" -Detail $detail -Suggestion "Inspect local Goldfish changes or upstream drift before applying this patch."
+    return [pscustomobject]@{ State = "Blocked"; GoldfishRoot = $goldfishRoot }
+}
+
+function Invoke-GoldfishPatchAction {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$PatchPath,
+        [switch]$Apply
+    )
+
+    Write-Host ""
+    Write-Info "Checking Goldfish Windows ARM64 patch state"
+    $state = Get-GoldfishPatchState -Git $Git -Workspace $Workspace -PatchPath $PatchPath
+
+    if (-not $Apply) {
+        return ($state.State -eq "Applied" -or $state.State -eq "Applicable")
+    }
+
+    if ($state.State -eq "Applied") {
+        Write-Info "Apply requested, but the patch is already present; leaving the tree unchanged."
+        return $true
+    }
+
+    if ($state.State -ne "Applicable") {
+        return $false
+    }
+
+    $applyResult = Invoke-GitCapture -Git $Git -RepositoryRoot $state.GoldfishRoot -Arguments @("apply", $PatchPath)
+    if ($applyResult.Ok) {
+        Write-CheckResult -Name "Goldfish patch apply" -Status "OK" -Detail "Patch applied to hardware/generic/goldfish." -Suggestion $null
+        return $true
+    }
+
+    Write-CheckResult -Name "Goldfish patch apply" -Status "BLOCKED" -Detail (Get-FirstOutputLine -Text $applyResult.Output) -Suggestion "Inspect the Goldfish working tree before retrying."
+    return $false
+}
+
+function Show-WindowsArm64BuildCommands {
+    param([string]$Workspace)
+
+    $bazel = "bazelisk"
+    if (-not (Resolve-Tool -Names @("bazelisk.exe", "bazelisk.cmd", "bazelisk")) -and (Resolve-Tool -Names @("bazel.exe", "bazel.cmd", "bazel"))) {
+        $bazel = "bazel"
+    }
+
+    Write-Host ""
+    Write-Info "Next Windows ARM64 build commands"
+    Write-Host ("  Set-Location -LiteralPath {0}" -f (Format-PowerShellLiteral -Value $Workspace))
+    Write-Host "  git -C .repo\manifests rev-parse HEAD"
+    Write-Host "  repo manifest -r -o pinned-manifest.xml"
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments @("build", "--config", "release", "--//hardware/generic/goldfish/emulator:build_id=winarm64-local", "//hardware/generic/goldfish/emulator:release")))
+    Write-Host ""
+    Write-Host "Expected release artifact after Goldfish patching and QEMU Windows ARM64 Bazel export:"
+    Write-Host "  bazel-bin\hardware\generic\goldfish\emulator\sdk-repo-windows_aarch64-emulator-winarm64-local.zip"
+    Write-Host ""
+    Write-Host "Development run target:"
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments @("run", "--config", "debug", "//hardware/generic/goldfish/emulator/launcher:goldfish", "--", "--avd", "winarm64_api35", "--vnc", ":8")))
+}
+
+function Invoke-WorkspaceActions {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$PatchPath
+    )
+
+    $startIssues = $script:Issues.Count
+
+    if ($ValidateWorkspace) {
+        Test-AospWorkspace -Git $Git -Workspace $Workspace -ExpectedManifestRevision $ManifestRevision | Out-Null
+    }
+
+    if ($CheckGoldfishPatch -or $ApplyGoldfishPatch) {
+        Invoke-GoldfishPatchAction -Git $Git -Workspace $Workspace -PatchPath $PatchPath -Apply:$ApplyGoldfishPatch | Out-Null
+    }
+
+    if ($ShowBuildCommands) {
+        Show-WindowsArm64BuildCommands -Workspace $Workspace
+    }
+
+    Write-Host ""
+    $newIssues = $script:Issues.Count - $startIssues
+    if ($newIssues -gt 0) {
+        Write-Host ("Workspace checks completed with {0} blocking issue(s)." -f $newIssues) -ForegroundColor Red
+        if ($script:Warnings.Count -gt 0) {
+            Write-Host ("Warnings: {0}" -f ($script:Warnings -join ", ")) -ForegroundColor Yellow
+        }
+        return $false
+    }
+
+    Write-Host "Workspace checks completed without blocking issues." -ForegroundColor Green
+    if ($script:Warnings.Count -gt 0) {
+        Write-Host ("Warnings: {0}" -f ($script:Warnings -join ", ")) -ForegroundColor Yellow
+    }
+    return $true
 }
 
 function Show-LocalAospHints {
@@ -194,7 +697,7 @@ function Get-RepoInitArgs {
         "-b", $ManifestBranch,
         "-m", $ManifestName,
         "--repo-url=https://gerrit.googlesource.com/git-repo",
-        "--repo-rev=stable",
+        "--repo-rev=$RepoRev",
         "--groups=$Groups",
         "--current-branch",
         "--no-tags"
@@ -207,6 +710,10 @@ function Get-RepoInitArgs {
     if (-not $NoPartialClone) {
         $args += "--partial-clone"
         $args += "--clone-filter=$CloneFilter"
+    }
+
+    if (-not $NoWorktree) {
+        $args += "--worktree"
     }
 
     return $args
@@ -229,21 +736,36 @@ function Get-RepoSyncArgs {
     return $args
 }
 
-$mode = if ($RunSync) { "sync" } elseif ($InitOnly) { "init" } else { "plan" }
+$hasWorkspaceAction = $ValidateWorkspace -or $CheckGoldfishPatch -or $ApplyGoldfishPatch -or $ShowBuildCommands
+$mode = if ($RunSync) { "sync" } elseif ($InitOnly) { "init" } elseif ($hasWorkspaceAction) { "workspace" } else { "plan" }
 $git = Resolve-Tool -Names @("git.exe", "git")
 if (-not $git) {
     throw "git was not found on PATH."
 }
 
-$repo = Resolve-Tool -Names @("repo", "repo.exe", "repo.cmd", "repo.bat")
-if (-not $repo -and $mode -ne "plan") {
-    throw "repo was not found on PATH. Install it from https://gerrit.googlesource.com/git-repo and re-run from Git Bash, MSYS2, or a PowerShell session that can resolve repo."
+$repoInvocation = Resolve-RepoInvocation
+if (-not $repoInvocation -and ($mode -eq "init" -or $mode -eq "sync")) {
+    throw "repo was not found on PATH and no local repo launcher was found at third_party\git-repo\repo. Fetch pinned git-repo first or pass -RepoLauncherPath."
 }
 
-$workspace = Assert-WorkspacePath -Path $WorkspaceRoot -AllowExistingNonRepo:$Force
-$remoteHead = Get-GitRemoteHead -Git $git -Url $ManifestUrl -Branch $ManifestBranch
-if ($remoteHead -ne $ManifestRevision) {
-    throw ("Manifest branch {0} moved. Expected {1}, remote is {2}. Update the pin intentionally before syncing." -f $ManifestBranch, $ManifestRevision, $remoteHead)
+$workspace = if ($mode -eq "workspace") { Resolve-FullPath -Path $WorkspaceRoot } else { Assert-WorkspacePath -Path $WorkspaceRoot -AllowExistingNonRepo:$Force }
+$resolvedGoldfishPatchPath = Resolve-GoldfishPatchPath -Path $GoldfishPatchPath
+
+if ($mode -eq "workspace") {
+    if (-not (Invoke-WorkspaceActions -Git $git -Workspace $workspace -PatchPath $resolvedGoldfishPatchPath)) {
+        exit 1
+    }
+    exit 0
+}
+
+if (-not $SkipRemoteManifestCheck) {
+    $remoteHead = Get-GitRemoteHead -Git $git -Url $ManifestUrl -Branch $ManifestBranch
+    if ($remoteHead -ne $ManifestRevision) {
+        throw ("Manifest branch {0} moved. Expected {1}, remote is {2}. Update the pin intentionally before syncing." -f $ManifestBranch, $ManifestRevision, $remoteHead)
+    }
+}
+else {
+    Write-Warn "Skipping remote manifest pin check by request."
 }
 
 Show-LocalAospHints -Git $git
@@ -257,8 +779,14 @@ $syncArgs = Get-RepoSyncArgs
 
 Write-Host ""
 Write-Host "Planned commands:"
-Write-Host ("  {0}" -f (Format-CommandLine -Command "repo" -Arguments $initArgs))
-Write-Host ("  {0}" -f (Format-CommandLine -Command "repo" -Arguments $syncArgs))
+if ($repoInvocation) {
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $repoInvocation.DisplayCommand -Arguments ($repoInvocation.DisplayPrefixArgs + $initArgs)))
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $repoInvocation.DisplayCommand -Arguments ($repoInvocation.DisplayPrefixArgs + $syncArgs)))
+}
+else {
+    Write-Host ("  {0}" -f (Format-CommandLine -Command "repo" -Arguments $initArgs))
+    Write-Host ("  {0}" -f (Format-CommandLine -Command "repo" -Arguments $syncArgs))
+}
 Write-Host "  repo manifest -r -o pinned-manifest.xml"
 
 Write-Host ""
@@ -274,7 +802,7 @@ if (-not (Test-Path -LiteralPath $workspace)) {
     New-Item -ItemType Directory -Path $workspace -Force | Out-Null
 }
 
-Invoke-Logged -Command $repo -Arguments $initArgs -WorkingDirectory $workspace
+Invoke-Logged -Command $repoInvocation.Command -Arguments ($repoInvocation.PrefixArgs + $initArgs) -WorkingDirectory $workspace
 
 $manifestHead = (& $git -C (Join-Path $workspace ".repo\manifests") rev-parse HEAD 2>$null)
 if ($LASTEXITCODE -ne 0) {
@@ -290,12 +818,23 @@ Write-Info "repo init completed and manifest pin was verified."
 
 if ($mode -eq "init") {
     Write-Info "InitOnly requested; sync was not started."
+    if ($hasWorkspaceAction) {
+        if (-not (Invoke-WorkspaceActions -Git $git -Workspace $workspace -PatchPath $resolvedGoldfishPatchPath)) {
+            exit 1
+        }
+    }
     exit 0
 }
 
-Invoke-Logged -Command $repo -Arguments $syncArgs -WorkingDirectory $workspace
-Invoke-Logged -Command $repo -Arguments @("manifest", "-r", "-o", "pinned-manifest.xml") -WorkingDirectory $workspace
+Invoke-Logged -Command $repoInvocation.Command -Arguments ($repoInvocation.PrefixArgs + $syncArgs) -WorkingDirectory $workspace
+Invoke-Logged -Command $repoInvocation.Command -Arguments ($repoInvocation.PrefixArgs + @("manifest", "-r", "-o", "pinned-manifest.xml")) -WorkingDirectory $workspace
 
 Write-Host ""
 Write-Info "AOSP emulator workspace sync completed."
 Write-Info ("Pinned manifest written to {0}" -f (Join-Path $workspace "pinned-manifest.xml"))
+
+if ($hasWorkspaceAction) {
+    if (-not (Invoke-WorkspaceActions -Git $git -Workspace $workspace -PatchPath $resolvedGoldfishPatchPath)) {
+        exit 1
+    }
+}

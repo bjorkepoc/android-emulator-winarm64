@@ -269,9 +269,14 @@ catch {
     Write-Warn -Name "Git core.longpaths" -Detail "Could not query Git config because git is unavailable or failed."
 }
 
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$localRepoLauncher = Join-Path $projectRoot "third_party\git-repo\repo"
 $repoCommand = Resolve-CommandPath "repo"
 if ($repoCommand) {
     Write-Check -Name "Android repo tool" -Ok $true -Detail $repoCommand -Suggestion $null
+}
+elseif (Test-Path -LiteralPath $localRepoLauncher -PathType Leaf) {
+    Write-Check -Name "Android repo tool" -Ok $true -Detail "Local pinned launcher: python $localRepoLauncher" -Suggestion $null
 }
 else {
     Write-Warn -Name "Android repo tool" -Detail "repo was not found. Install from https://gerrit.googlesource.com/git-repo if this checkout uses repo manifests."

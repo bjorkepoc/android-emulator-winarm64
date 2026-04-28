@@ -1,6 +1,6 @@
 # AOSP Emulator Workspace and Windows ARM64 Build
 
-Date: 2026-04-27
+Date: 2026-04-28
 
 This project uses a separate full Android Emulator workspace for source builds.
 Keep this repository as the investigation and patch staging area; do not run a
@@ -62,13 +62,48 @@ Budget tens of GB of network and disk for the first sync, even with
 `--clone-filter=blob:none`. The helper uses:
 
 ```text
-repo init -u https://android.googlesource.com/platform/manifest -b emu-dev -m default.xml --repo-url=https://gerrit.googlesource.com/git-repo --repo-rev=stable --groups=default,platform-windows --current-branch --no-tags --depth=1 --partial-clone --clone-filter=blob:none
+repo init -u https://android.googlesource.com/platform/manifest -b emu-dev -m default.xml --repo-url=https://gerrit.googlesource.com/git-repo --repo-rev=baa281d99e59dbf1447524e6fd95b384cadbc06e --groups=default,platform-windows --current-branch --no-tags --depth=1 --partial-clone --clone-filter=blob:none --worktree
 repo sync -c --no-tags --optimized-fetch --prune -j4 --depth=1
 repo manifest -r -o pinned-manifest.xml
 ```
 
 The Windows group is intentional: it includes Windows-only prebuilts from the
 emulator manifest without pulling all Linux and Darwin-only prebuilts.
+
+The helper also pins the repo launcher revision by default and uses
+`--worktree` on Windows so the manifest checkout does not require symlink
+privileges. If the printed `repo init` command changes, keep the docs and
+script pins together.
+
+## Post-Sync Validation and Patch
+
+After a full sync, validate that the checkout is a real emulator workspace,
+check whether the Goldfish Windows ARM64 patch is already present, and print
+the next build commands:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -CheckGoldfishPatch -ShowBuildCommands
+```
+
+Apply the staged Goldfish patch idempotently:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ApplyGoldfishPatch -ShowBuildCommands
+```
+
+Patch handling is intentionally conservative:
+
+- `git apply --check` means the patch is not present and can be applied.
+- `git apply --reverse --check` means the patch is already present.
+- If neither check passes, stop and inspect local Goldfish changes or upstream
+  drift before applying anything.
+
+`-ValidateWorkspace` checks the pinned manifest, required `repo` projects,
+Bazel workspace markers, `build/bazel` toolchain metadata, Goldfish/QEMU Bazel
+files, `prebuilts/android-emulator-build/common`, Bazel/Bazelisk, the `repo`
+tool, and Git long-path configuration. It treats missing
+`external/qemu/platform/BUILD.windows-arm64` as a blocking Windows ARM64 build
+prerequisite, because the current patch only stages the Goldfish side.
 
 ## Host Prerequisites
 
@@ -125,6 +160,12 @@ After the gated sync finishes:
 cd C:\src\emu-dev
 git -C .repo\manifests rev-parse HEAD
 repo manifest -r -o pinned-manifest.xml
+```
+
+Use the helper to perform the repeatable readiness pass:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\Users\bjork\dev\android-emulator-winarm64\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -ApplyGoldfishPatch -ShowBuildCommands
 ```
 
 Before the Windows ARM64 release build can be expected to pass, port the local

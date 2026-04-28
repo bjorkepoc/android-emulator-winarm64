@@ -139,11 +139,15 @@ function Assert-SafeSystemImageInputs {
     param(
         [string]$Api,
         [string]$Tag,
-        [string]$Abi
+        [string]$Abi,
+        [string]$Revision
     )
 
     if ($Api -notmatch '^\d+$') {
         throw "Api must be numeric."
+    }
+    if ($Revision -notmatch '^\d+$') {
+        throw "Revision must be numeric."
     }
     foreach ($entry in @(@("Tag", $Tag), @("Abi", $Abi))) {
         if ($entry[1] -notmatch '^[A-Za-z0-9_.-]+$') {
@@ -203,7 +207,7 @@ function Remove-DirectoryTreeSafely {
     }
 }
 
-Assert-SafeSystemImageInputs -Api $Api -Tag $Tag -Abi $Abi
+Assert-SafeSystemImageInputs -Api $Api -Tag $Tag -Abi $Abi -Revision $Revision
 $sdkRoot = Find-AndroidSdkRoot -ExplicitRoot $AndroidSdkRoot
 $root = Split-Path -Parent $PSScriptRoot
 $cacheRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "android-emulator-winarm64" } else { Join-Path ([System.IO.Path]::GetTempPath()) "android-emulator-winarm64" }
@@ -216,6 +220,7 @@ $zipPath = Join-Path $downloadDir ("{0}-{1}_r{2}.zip" -f $Abi, $Api, $Revision.P
 
 Assert-UnderRoot -Path $destination -Root $systemImagesRoot
 Assert-UnderRoot -Path $tempDir -Root $tempRoot
+Assert-UnderRoot -Path $zipPath -Root $downloadDir
 
 New-Item -ItemType Directory -Force -Path $downloadDir, $tempRoot | Out-Null
 

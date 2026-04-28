@@ -40,3 +40,37 @@ Decision:
   compatibility wrapper.
 - Treat Android Emulator Windows ARM64 as a host/toolchain/platform port, not a
   new Android guest target.
+
+## 2026-04-28
+
+Progress:
+
+- Initialized `C:\src\emu-dev` with the pinned `emu-dev` manifest commit
+  `55bcc498d76d03f4c1850f7d34b6a69bfdb85eac` using `repo init --worktree`.
+  `--worktree` is required in this non-elevated Windows shell because the
+  default repo layout tries to create `.git` symlinks.
+- Pinned the local `git-repo` launcher to
+  `baa281d99e59dbf1447524e6fd95b384cadbc06e`.
+- Added workspace validation and idempotent Goldfish patch checks to
+  `scripts/sync-aosp-emulator.ps1`.
+- Confirmed Bazelisk is installed through WinGet and is discoverable by the
+  helper even though it is not on this PowerShell PATH.
+- Re-tested direct-QEMU graphics variants:
+  `virtio-gpu-pipe` with ANGLE, and `virtio-gpu-gl-pci` with `blob=on`,
+  `venus=on`, and `egl-headless`.
+
+Result:
+
+- Both direct-QEMU variants still reach `adbd` but not `sys.boot_completed=1`.
+- The failure moved to `MESA: vulkan: Failed to get host connection`,
+  ANGLE `EGL_NOT_INITIALIZED`, and SurfaceFlinger `no suitable EGLConfig`.
+- Direct upstream QEMU remains useful as a diagnostic gate only. The MVP path is
+  now definitively the Android Emulator fork with Windows ARM64 host support.
+
+Next blockers:
+
+- Run the full `repo sync` in `C:\src\emu-dev`.
+- Apply the staged Goldfish Windows ARM64 patch into the full workspace.
+- Generate `external/qemu/platform/BUILD.windows-arm64`.
+- Build and test the Android Emulator fork with WHPX/rutabaga/gfxstream host
+  services.
