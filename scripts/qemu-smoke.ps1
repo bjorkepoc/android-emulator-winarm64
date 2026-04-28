@@ -2,11 +2,12 @@
 param(
     [string]$QemuPath,
     [version]$MinimumQemuVersion = [version]'11.0.0',
+    [switch]$AllowAndroidEmulatorFork,
     [int]$ProbeSeconds = 4,
     [switch]$RunLinuxBoot,
     [string]$KernelPath,
     [string]$InitrdPath,
-    [string]$Append = 'console=ttyAMA0 earlycon=pl011,0x9000000 root=/dev/ram0 rw',
+    [string]$Append = 'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/bin/sh',
     [int]$LinuxBootSeconds = 20
 )
 
@@ -68,10 +69,21 @@ function Invoke-QemuCapture {
         [string[]]$Arguments
     )
 
-    $output = & $FilePath @Arguments 2>&1
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.Arguments = Join-ProcessArguments -Arguments $Arguments
+
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $process.StandardOutput.ReadToEnd()
+    $stderr = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+
     return [pscustomobject]@{
-        ExitCode = $LASTEXITCODE
-        Output   = ($output | Out-String)
+        ExitCode = $process.ExitCode
+        Output   = ($stdout + "`n" + $stderr)
     }
 }
 
@@ -193,6 +205,8 @@ if ($qemu) {
                 $qemuVersion = [version]$match.Groups[1].Value
                 if ($qemuVersion -ge $MinimumQemuVersion) {
                     Add-Check 'QEMU version' 'PASS' "Version $qemuVersion meets minimum $MinimumQemuVersion."
+                } elseif ($AllowAndroidEmulatorFork -and $qemuVersion -ge [version]'8.2.0') {
+                    Add-Check 'QEMU version' 'WARN' "Android Emulator fork reports $qemuVersion; accepting because -AllowAndroidEmulatorFork is set and WHPX runtime probes are authoritative."
                 } else {
                     Add-Check 'QEMU version' 'FAIL' "Version $qemuVersion is older than minimum $MinimumQemuVersion."
                 }
@@ -294,11 +308,15 @@ if ($qemu) {
             $bootErr = [System.IO.Path]::GetTempFileName()
             $bootArgs = @(
                 '-accel', 'whpx',
-                '-machine', 'virt',
+                '-machine', 'virt,gic-version=3',
                 '-cpu', 'host',
                 '-smp', '1',
-                '-m', '1024M',
-                '-nographic',
+                '-m', '512M',
+                '-nodefaults',
+                '-display', 'none',
+                '-monitor', 'none',
+                '-serial', 'stdio',
+                '-no-reboot',
                 '-kernel', (Resolve-Path -LiteralPath $KernelPath).Path,
                 '-append', $Append
             )

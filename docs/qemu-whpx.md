@@ -1,8 +1,14 @@
 # QEMU/WHPX host gate for Windows ARM64
 
 This gate decides whether a Windows ARM64 host is ready to run QEMU with the
-Windows Hypervisor Platform accelerator (`whpx`). It does not install tools and
-it does not require guest images for the core decision.
+Windows Hypervisor Platform accelerator (`whpx`). It has two supported modes:
+
+- reference host gate with upstream/MSYS2 QEMU `11.0.0+`;
+- port gate with the AOSP Android Emulator QEMU fork after the local Windows
+  ARM64/WHPX patchset is applied.
+
+The base host decision does not require guest images. Guest boot is a second
+gate.
 
 ## Primary sources
 
@@ -25,8 +31,13 @@ it does not require guest images for the core decision.
   WHPX API level for ARM64.
 - Windows optional feature: `HypervisorPlatform` enabled.
 - Hypervisor launch: not disabled in boot configuration.
-- QEMU: MSYS2 CLANGARM64 `mingw-w64-clang-aarch64-qemu`, version `11.0.0` or
-  newer, with `/clangarm64/bin/qemu-system-aarch64.exe`.
+- QEMU reference path: MSYS2 CLANGARM64
+  `mingw-w64-clang-aarch64-qemu`, version `11.0.0` or newer, with
+  `/clangarm64/bin/qemu-system-aarch64.exe`.
+- QEMU port path: AOSP `external/qemu` from the pinned `emu-dev` workspace, with
+  this repository's Windows ARM64 patchset applied. This binary reports QEMU
+  `8.2.0` because it is Android's fork, so the smoke script requires
+  `-AllowAndroidEmulatorFork` for this mode.
 
 ## Manual probe commands
 
@@ -79,6 +90,14 @@ Optional explicit QEMU path:
 .\scripts\qemu-smoke.ps1 -QemuPath 'C:\msys64\clangarm64\bin\qemu-system-aarch64.exe'
 ```
 
+For the locally built AOSP Android Emulator fork:
+
+```powershell
+.\scripts\qemu-smoke.ps1 `
+  -QemuPath 'C:\src\emu-dev\bazel-bin\external\qemu\qemu-system-aarch64_std.exe' `
+  -AllowAndroidEmulatorFork
+```
+
 The script:
 
 - checks host architecture and Windows build,
@@ -91,8 +110,24 @@ The script:
 ## Linux boot placeholders
 
 Direct Linux boot is not part of the base host gate because this repo does not
-own kernel/initrd artifacts. Once a known-good ARM64 Linux kernel and initrd are
-available, use this shape:
+own kernel/initrd artifacts. The current local diagnostic boot uses official
+Alpine ARM64 netboot artifacts stored outside the repo at
+`C:\src\emu-dev\smoke\alpine-aarch64`. To reproduce that gate:
+
+```powershell
+.\scripts\qemu-smoke.ps1 `
+  -QemuPath 'C:\src\emu-dev\bazel-bin\external\qemu\qemu-system-aarch64_std.exe' `
+  -AllowAndroidEmulatorFork `
+  -RunLinuxBoot `
+  -KernelPath 'C:\src\emu-dev\smoke\alpine-aarch64\vmlinuz-lts' `
+  -InitrdPath 'C:\src\emu-dev\smoke\alpine-aarch64\initramfs-lts' `
+  -LinuxBootSeconds 8
+```
+
+Expected serial output includes Linux startup text, `GICv3`, `GICv2m`, and CPU
+feature detection before the script stops QEMU.
+
+For another known-good ARM64 Linux kernel and initrd, use this shape:
 
 ```powershell
 $Qemu = 'C:\msys64\clangarm64\bin\qemu-system-aarch64.exe'
@@ -143,7 +178,9 @@ Go when all of these are true:
 - Host is Windows ARM64.
 - Windows build is at least `26100.3915`, or any later Windows 11 build.
 - `HypervisorPlatform` is enabled.
-- QEMU executable is found and reports version `11.0.0` or newer.
+- QEMU executable is found and reports version `11.0.0` or newer, or it is the
+  patched AOSP Android Emulator fork and the smoke script is run with
+  `-AllowAndroidEmulatorFork`.
 - `-accel help` includes `whpx`.
 - `-machine help` includes `virt`.
 - `-cpu help` exits successfully.

@@ -13,7 +13,8 @@ Snapdragon X Elite machine.
 
 ## Current Gate
 
-The first hard gate is QEMU/WHPX, before any Android Emulator port work:
+The first hard gate is QEMU/WHPX, before any Android Emulator launcher or SDK
+packaging work:
 
 1. Windows ARM64 host is new enough for QEMU 11 WHPX ARM64 support.
 2. Windows Hypervisor Platform is enabled.
@@ -23,6 +24,13 @@ The first hard gate is QEMU/WHPX, before any Android Emulator port work:
 
 If this gate fails, stop the Android Emulator port and fix the host/hypervisor
 layer first.
+
+Current verified milestone: the AOSP Android Emulator QEMU fork now builds as a
+native Windows ARM64 binary in the local `C:\src\emu-dev` workspace, exposes
+`whpx`, accepts `-cpu host`, and boots an official Alpine ARM64 Linux netboot
+kernel far enough to produce serial console output. The next gate is the
+Goldfish/Android Emulator launcher and release package, then an Android AVD
+boot visible to `adb` and Flutter.
 
 ## Workspace Layout
 

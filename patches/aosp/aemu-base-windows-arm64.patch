@@ -1,0 +1,71 @@
+diff --git a/base/ring_buffer.cpp b/base/ring_buffer.cpp
+index 96558c1..cb5b2b6 100644
+--- a/base/ring_buffer.cpp
++++ b/base/ring_buffer.cpp
+@@ -12,7 +12,7 @@
+ #include <sys/time.h>
+ #endif
+ 
+-#ifdef __x86_64__
++#if defined(__x86_64__) || defined(_M_X64)
+ #include <emmintrin.h>
+ #endif
+ 
+@@ -23,6 +23,14 @@
+ #include <unistd.h>
+ #endif
+ 
++static inline void ring_buffer_cpu_relax() {
++#if defined(__x86_64__) || defined(_M_X64)
++    _mm_pause();
++#elif defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
++    YieldProcessor();
++#endif
++}
++
+ #define RING_BUFFER_MASK (RING_BUFFER_SIZE - 1)
+ 
+ #define RING_BUFFER_VERSION 1
+@@ -397,7 +405,7 @@ long ring_buffer_view_read(
+ 
+ void ring_buffer_yield() {
+ #ifdef _WIN32
+-    _mm_pause();
++    ring_buffer_cpu_relax();
+ #else
+     sched_yield();
+ #endif
+@@ -436,9 +444,7 @@ bool ring_buffer_wait_write(
+             ring_buffer_can_write(r, bytes);
+ 
+     while (!can_write) {
+-#ifdef __x86_64
+-        _mm_pause();
+-#endif
++        ring_buffer_cpu_relax();
+         curr_wait_us = ring_buffer_curr_us() - start_us;
+ 
+         if (curr_wait_us > yield_backoff_us) {
+@@ -475,10 +481,7 @@ bool ring_buffer_wait_read(
+             ring_buffer_can_read(r, bytes);
+ 
+     while (!can_read) {
+-        // TODO(bohu): find aarch64 equivalent
+-#ifdef __x86_64
+-        _mm_pause();
+-#endif
++        ring_buffer_cpu_relax();
+         curr_wait_us = ring_buffer_curr_us() - start_us;
+ 
+         if (curr_wait_us > yield_backoff_us) {
+@@ -582,9 +585,7 @@ uint32_t ring_buffer_read_fully_with_abort(
+     uint8_t* dst = (uint8_t*)data;
+ 
+     while (processed < bytes) {
+-#ifdef __x86_64
+-        _mm_pause();
+-#endif
++        ring_buffer_cpu_relax();
+         if (bytes - processed < candidate_step) {
+             candidate_step = bytes - processed;
+         }

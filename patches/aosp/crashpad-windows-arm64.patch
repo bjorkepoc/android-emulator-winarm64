@@ -1,0 +1,151 @@
+diff --git a/snapshot/BUILD.bazel b/snapshot/BUILD.bazel
+index 5dd77dc..e75a9bf 100644
+--- a/snapshot/BUILD.bazel
++++ b/snapshot/BUILD.bazel
+@@ -21,6 +21,22 @@ package(
+     ],
+ )
+ 
++config_setting(
++    name = "windows_aarch64",
++    constraint_values = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++)
++
++config_setting(
++    name = "windows_x86_64",
++    constraint_values = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:windows",
++    ],
++)
++
+ cc_library(
+     name = "context",
+     srcs = [
+@@ -219,12 +235,24 @@ SNAPSHOT_HDRS_MAC = [
+     "mac/thread_snapshot_mac.h",
+ ]
+ 
++SNAPSHOT_SRC_WINDOWS_CPU = select({
++    ":windows_x86_64": SNAPSHOT_SRC_X86,
++    ":windows_aarch64": [],
++    "//conditions:default": [],
++})
++
++SNAPSHOT_HDRS_WINDOWS_CPU = select({
++    ":windows_x86_64": SNAPSHOT_HDRS_X86,
++    ":windows_aarch64": [],
++    "//conditions:default": [],
++})
++
+ cc_library(
+     name = "headers",
+-    hdrs = SNAPSHOT_HDRS_COMMON + select({
++    hdrs = SNAPSHOT_HDRS_COMMON + SNAPSHOT_HDRS_WINDOWS_CPU + select({
+         "@platforms//os:linux": SNAPSHOT_HDRS_LINUX + SNAPSHOT_HDRS_POSIX + SNAPSHOT_HDRS_X86,
+         "@platforms//os:osx": SNAPSHOT_HDRS_MAC + SNAPSHOT_HDRS_POSIX,
+-        "@platforms//os:windows": SNAPSHOT_HDRS_WINDOWS + SNAPSHOT_HDRS_X86,
++        "@platforms//os:windows": SNAPSHOT_HDRS_WINDOWS,
+         "//conditions:default": [],
+     }),
+     include_prefix = "snapshot",
+@@ -232,10 +260,10 @@ cc_library(
+ 
+ cc_library(
+     name = "snapshot",
+-    srcs = SNAPSHOT_SRC_COMMON + select({
++    srcs = SNAPSHOT_SRC_COMMON + SNAPSHOT_SRC_WINDOWS_CPU + select({
+         "@platforms//os:linux": SNAPSHOT_SRC_LINUX + SNAPSHOT_SRC_POSIX + SNAPSHOT_SRC_X86,
+         "@platforms//os:osx": SNAPSHOT_SRC_MAC + SNAPSHOT_SRC_POSIX,
+-        "@platforms//os:windows": SNAPSHOT_SRC_WINDOWS + SNAPSHOT_SRC_X86,
++        "@platforms//os:windows": SNAPSHOT_SRC_WINDOWS,
+         "//conditions:default": [],
+     }),
+     copts = CRASHPAD_COMMON_COPTS,
+diff --git a/third_party/mini_chromium/mini_chromium/base/immediate_crash.h b/third_party/mini_chromium/mini_chromium/base/immediate_crash.h
+index 6b9e4a2..32947c1 100644
+--- a/third_party/mini_chromium/mini_chromium/base/immediate_crash.h
++++ b/third_party/mini_chromium/mini_chromium/base/immediate_crash.h
+@@ -27,7 +27,11 @@ namespace base {
+ #if defined(ARCH_CPU_X86_FAMILY)
+   __ud2();
+ #elif defined(ARCH_CPU_ARM64)
+-  __hlt(0);
++#if defined(__clang__)
++  __builtin_trap();
++#else
++  __debugbreak();
++#endif
+ #else
+ #error Unsupported Windows Arch
+ #endif
+diff --git a/util/BUILD.bazel b/util/BUILD.bazel
+index d229d53..8af15ae 100644
+--- a/util/BUILD.bazel
++++ b/util/BUILD.bazel
+@@ -38,6 +38,22 @@ toolchain(
+     toolchain_type = ":mig_toolchain_type",
+ )
+ 
++config_setting(
++    name = "windows_aarch64",
++    constraint_values = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++)
++
++config_setting(
++    name = "windows_x86_64",
++    constraint_values = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:windows",
++    ],
++)
++
+ py_binary(
+     name = "mig_fix",
+     srcs = [
+@@ -261,10 +277,16 @@ CRASHPAD_UTIL_WINDOWS_SOURCES = [
+     "win/xp_compat.h",
+ ]
+ 
+-CRASPHAD_UTIL_WINDOWS_ASM = [
+-    "misc/capture_context_win.asm",
+-    "win/safe_terminate_process.asm",
+-]
++CRASHPAD_UTIL_WINDOWS_ASM = select({
++    ":windows_aarch64": [
++        "misc/capture_context_win_arm64.obj",
++    ],
++    ":windows_x86_64": [
++        "misc/capture_context_win.asm",
++        "win/safe_terminate_process.asm",
++    ],
++    "//conditions:default": [],
++})
+ 
+ CRASHPAD_UTIL_WINDOWS_HEADERS = [
+     "win/address_types.h",
+@@ -422,15 +444,16 @@ cc_library(
+ 
+ cc_library(
+     name = "util_win",
+-    srcs = CRASPHAD_UTIL_WINDOWS_ASM,
++    srcs = CRASHPAD_UTIL_WINDOWS_ASM,
+ )
+ 
+ cc_library(
+     name = "util",
+     srcs = CRASHPAD_UTIL_SOURCES +
++           CRASHPAD_UTIL_WINDOWS_ASM +
+            select({
+                "@platforms//os:macos": CRASHPAD_UTIL_POSIX_SOURCES + CRASHPAD_UTIL_MACOS_SOURCES,
+-               "@platforms//os:windows": CRASHPAD_UTIL_WINDOWS_SOURCES + CRASPHAD_UTIL_WINDOWS_ASM,
++               "@platforms//os:windows": CRASHPAD_UTIL_WINDOWS_SOURCES,
+                "@platforms//os:linux": CRASHPAD_UTIL_LINUX_SOURCES +
+                                        CRASHPAD_UTIL_POSIX_SOURCES,
+            }),

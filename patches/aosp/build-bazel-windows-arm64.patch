@@ -1,0 +1,333 @@
+diff --git a/platforms/BUILD.bazel b/platforms/BUILD.bazel
+index 401f208..472b0f0 100644
+--- a/platforms/BUILD.bazel
++++ b/platforms/BUILD.bazel
+@@ -43,3 +43,13 @@ platform(
+     ],
+     exec_properties = EXEC_PROPERTIES,
+ )
++
++platform(
++    name = "windows_aarch64",
++    constraint_values = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++        "@bazel_tools//tools/cpp:clang-cl",
++    ],
++    exec_properties = EXEC_PROPERTIES,
++)
+diff --git a/toolchains/cc/windows_clang/BUILD.bazel b/toolchains/cc/windows_clang/BUILD.bazel
+index 71fbd71..48e0a6a 100644
+--- a/toolchains/cc/windows_clang/BUILD.bazel
++++ b/toolchains/cc/windows_clang/BUILD.bazel
+@@ -18,6 +18,12 @@ _x64_imports_gnu = [
+     "@mingw64//:mingw_libs_x64",
+ ]
+ 
++_arm64_imports_msvc = [
++    "@vctools//:msvc_runtimes_arm64",
++    "@windows_sdk//:sdk_libs_arm64",
++    "@clang_win_x64//:compiler_runtime",
++]
++
+ cc_features(
+     name = "x64_features",
+     archive_flags = ["/ignore:4221"],
+@@ -68,6 +74,50 @@ cc_features(
+     toolchain_imports_msvc = _x64_imports_msvc,
+ )
+ 
++cc_features(
++    name = "arm64_features",
++    archive_flags = ["/ignore:4221"],
++    assembler_flags = [
++        "/Zd",  # Add line number debug info
++        "/Zi",  # Add symbolic debug info
++    ],
++    compile_flags =
++        [
++            "/wd4117",  # #pragma pragma should be at global scope
++            "/wd4351",  # nonstandard extension used: zero size arrays are deprecated
++            "/wd4291",  # C++ exception specification used to terminate unexpected()
++            "/wd4250",  # base class '...' has virtual functions but is not virtual
++            "/wd4996",  # '...' is deprecated
++            "-Wno-builtin-macro-redefined",  # Ignore clang-cl defined warnings
++            "-Wno-macro-redefined",  # We force define a large set windows settings
++            "--target=arm64-pc-windows-msvc",
++            "-no-canonical-prefixes",
++            "/EHsc",
++        ],
++    compiler_defines_flags = [
++        "/D__STDC_NO_ATOMICS__",
++        "/D__DATE__=\"redacted\"",
++        "/D__TIMESTAMP__=\"redacted\"",
++        "/D__TIME__=\"redacted\"",
++        "/DCOMPILER_MSVC",
++        "/DNOMINMAX",
++        "/DWIN32_LEAN_AND_MEAN",
++        "/D_WIN32_WINNT=0x0A00",
++        "/DWINVER=0x0A00",
++        "/DNTDDI_VERSION=0x0A000006",
++        "/DUNICODE",
++        "/D_UNICODE",
++        "/D_CRT_SECURE_NO_DEPRECATE",
++        "/D_CRT_SECURE_NO_WARNINGS",
++        "/D_UCRT_NOISY_NAN",
++    ],
++    compiler_param_files = False,
++    cxx_flags = ["/std:c++20"],
++    link_flags_msvc = ["/ignore:4070"],
++    toolchain_imports_gnu = [],
++    toolchain_imports_msvc = _arm64_imports_msvc,
++)
++
+ cc_artifact_name(
+     name = "obj",
+     category = "object_file",
+@@ -141,6 +191,43 @@ cc_toolchain(
+     toolchain_config = ":x64_config",
+ )
+ 
++cc_toolchain_config(
++    name = "arm64_config",
++    artifact_name_patterns = [
++        ":obj",
++        ":lib",
++        ":always_link_lib",
++        ":exe",
++        ":dll",
++        ":interface_lib",
++    ],
++    cc_features = ":arm64_features",
++    cc_tools = [
++        "@clang_win_x64//:clang-cl",
++        "@clang_win_x64//:link",
++        "@clang_win_x64//:archiver",
++        "@vctools//:armasm64",
++    ],
++    compiler_name = "clang-cl",
++    identifier = "win_clangcl_arm64",
++    target_cpu = "arm64",
++    toolchain_imports = _arm64_imports_msvc,
++)
++
++cc_toolchain(
++    name = "arm64",
++    all_files = ":arm64_config",
++    ar_files = "@clang_win_x64//:archiver",
++    as_files = "@vctools//:armasm64",
++    compiler_files = ":arm64_config",
++    dwp_files = "@//build/bazel/toolchains/cc:empty",
++    linker_files = ":arm64_config",
++    objcopy_files = "@//build/bazel/toolchains/cc:empty",
++    strip_files = "@//build/bazel/toolchains/cc:empty",
++    supports_param_files = 1,
++    toolchain_config = ":arm64_config",
++)
++
+ toolchain(
+     name = "x64_toolchain",
+     exec_compatible_with = [
+@@ -156,6 +243,21 @@ toolchain(
+     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+ )
+ 
++toolchain(
++    name = "arm64_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:windows",
++        "@platforms//cpu:x86_64",
++        "@bazel_tools//tools/cpp:clang-cl",
++    ],
++    target_compatible_with = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++    toolchain = ":arm64",
++    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
++)
++
+ toolchain_type(
+     name = "resource_compiler_toolchain_type",
+     visibility = ["//visibility:public"],
+@@ -174,3 +276,17 @@ toolchain(
+     toolchain = "@windows_sdk//:resource_compiler_toolchain_x64",
+     toolchain_type = ":resource_compiler_toolchain_type",
+ )
++
++toolchain(
++    name = "resource_compiler_arm64",
++    exec_compatible_with = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:windows",
++    ],
++    target_compatible_with = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++    toolchain = "@windows_sdk//:resource_compiler_toolchain_x64",
++    toolchain_type = ":resource_compiler_toolchain_type",
++)
+diff --git a/toolchains/cc/windows_clang/features.bzl b/toolchains/cc/windows_clang/features.bzl
+index 8bc860d..ad5d370 100644
+--- a/toolchains/cc/windows_clang/features.bzl
++++ b/toolchains/cc/windows_clang/features.bzl
+@@ -671,7 +671,7 @@ def _cc_features_impl(ctx):
+         supports_interface_shared_libraries_feature,
+         has_configured_linker_path_feature,
+         archive_param_file_feature,
+-        compiler_param_file_feature,
++        [compiler_param_file_feature] if ctx.attr.compiler_param_files else [],
+         copy_dynamic_libraries_to_binary_feature,
+         targets_windows_feature,
+         windows_export_all_symbols_feature,
+@@ -705,7 +705,6 @@ def _cc_features_impl(ctx):
+         get_toolchain_assembler_flags_feature(ctx.attr.assembler_flags),
+         get_toolchain_cxx_flags_feature(ctx.attr.cxx_flags),
+         user_compile_flags_feature,
+-        compiler_default_clang_cl_feature,
+         ### End flag ordering ##
+         linker_param_file_feature,
+         compiler_output_feature,
+@@ -729,6 +728,10 @@ cc_features = rule(
+             doc = "Flags of defines added to compile and assembler actions.",
+             default = [],
+         ),
++        "compiler_param_files": attr.bool(
++            doc = "Whether compile and assembler actions may use parameter files.",
++            default = True,
++        ),
+         "assembler_flags": attr.string_list(
+             doc = "Flags always added to assembler actions.",
+             default = [],
+diff --git a/toolchains/cc/windows_clang/sdk.BUILD.tpl b/toolchains/cc/windows_clang/sdk.BUILD.tpl
+index fafcca2..a243bbf 100644
+--- a/toolchains/cc/windows_clang/sdk.BUILD.tpl
++++ b/toolchains/cc/windows_clang/sdk.BUILD.tpl
+@@ -27,9 +27,38 @@ cc_toolchain_import(
+     ),
+ )
+ 
++cc_toolchain_import(
++    name = "sdk_libs_arm64",
++    include_paths = [
++        ":include/%{sdk_version}/ucrt",
++        ":include/%{sdk_version}/shared",
++        ":include/%{sdk_version}/um",
++        ":include/%{sdk_version}/winrt",
++        ":include/%{sdk_version}/cppwinrt",
++    ],
++    lib_search_paths = [
++        ":lib/%{sdk_version}/ucrt/arm64",
++        ":lib/%{sdk_version}/um/arm64",
++    ],
++    support_files = glob(
++        [
++            "include/%{sdk_version}/**",
++            "lib/%{sdk_version}/ucrt/arm64/**",
++            "lib/%{sdk_version}/um/arm64/**",
++        ],
++    ),
++)
++
+ simple_toolchain(
+     name = "resource_compiler_toolchain_x64",
+     args = ["/nologo"],
+     executable = ":bin/%{sdk_version}/x64/rc.exe",
+     runfiles = [":bin/%{sdk_version}/x64/rcdll.dll"],
+ )
++
++simple_toolchain(
++    name = "resource_compiler_toolchain_arm64",
++    args = ["/nologo"],
++    executable = ":bin/%{sdk_version}/arm64/rc.exe",
++    runfiles = [":bin/%{sdk_version}/arm64/rcdll.dll"],
++)
+diff --git a/toolchains/cc/windows_clang/vctools.BUILD b/toolchains/cc/windows_clang/vctools.BUILD
+index ca2fedc..a1478ad 100644
+--- a/toolchains/cc/windows_clang/vctools.BUILD
++++ b/toolchains/cc/windows_clang/vctools.BUILD
+@@ -17,6 +17,12 @@ cc_tool(
+     tool = ":msvc/bin/Hostx64/x64/ml64.exe",
+ )
+ 
++cc_tool(
++    name = "armasm64",
++    applied_actions = ASSEMBLE_ACTIONS,
++    tool = ":msvc/bin/Hostx64/arm64/armasm64.exe",
++)
++
+ cc_toolchain_import(
+     name = "msvc_runtimes_x64",
+     include_paths = [
+@@ -47,13 +53,45 @@ cc_toolchain_import(
+     ),
+ )
+ 
++cc_toolchain_import(
++    name = "msvc_runtimes_arm64",
++    include_paths = [
++        ":msvc/include",
++        ":msvc/atlmfc/include",
++    ],
++    lib_search_paths = [
++        ":msvc/lib/arm64",
++        ":msvc/atlmfc/lib/arm64",
++    ],
++    support_files = glob(
++        [
++            "msvc/include/**",
++            "msvc/lib/arm64/**",
++            "msvc/atlmfc/include/**",
++            "msvc/atlmfc/lib/arm64/mfc*.lib",
++        ],
++        exclude = [
++            "msvc/include/cliext/**",
++            "msvc/include/codeanalysis/**",
++            "msvc/include/experimental/**",
++            "msvc/include/maifest/**",
++            "msvc/include/msclr/**",
++            "msvc/lib/arm64/store/**",
++            "msvc/lib/arm64/uwp/**",
++            "msvc/lib/arm64/clang_rt*",
++        ],
++    ),
++)
++
+ cc_import(
+     name = "msdia_internal",
+     hdrs = glob(["ms_dia_sdk/include/*.h"]),
+     interface_library = select({
++        "@platforms//cpu:arm64": ":ms_dia_sdk/lib/arm64/diaguids.lib",
+         "@platforms//cpu:x86_64": ":ms_dia_sdk/lib/amd64/diaguids.lib",
+     }),
+     shared_library = select({
++        "@platforms//cpu:arm64": ":ms_dia_sdk/bin/arm64/msdia140.dll",
+         "@platforms//cpu:x86_64": ":ms_dia_sdk/bin/amd64/msdia140.dll",
+     }),
+     visibility = ["//visibility:private"],
+diff --git a/toplevel.WORKSPACE b/toplevel.WORKSPACE
+index c35b2e0..00998e6 100644
+--- a/toplevel.WORKSPACE
++++ b/toplevel.WORKSPACE
+@@ -238,7 +238,9 @@ register_toolchains(
+     "//build/bazel/toolchains/cc/mac_clang:x64_toolchain",
+     "//build/bazel/toolchains/cc/mac_clang:arm64_toolchain",
+     "//build/bazel/toolchains/cc/windows_clang:x64_toolchain",
++    "//build/bazel/toolchains/cc/windows_clang:arm64_toolchain",
+     "//build/bazel/toolchains/cc/windows_clang:resource_compiler_x64",
++    "//build/bazel/toolchains/cc/windows_clang:resource_compiler_arm64",
+ )
+ 
+ # Repository that provides Python 3
+@@ -304,6 +306,10 @@ host_platform_repository(
+             arch = "x64",
+             os = "windows",
+         ): "//build/bazel/platforms:windows_x64",
++        host_conditions(
++            arch = "arm64",
++            os = "windows",
++        ): "//build/bazel/platforms:windows_aarch64",
+     },
+ )
+ 

@@ -77,20 +77,21 @@ The helper also pins the repo launcher revision by default and uses
 privileges. If the printed `repo init` command changes, keep the docs and
 script pins together.
 
-## Post-Sync Validation and Patch
+## Post-Sync Validation and Patchset
 
 After a full sync, validate that the checkout is a real emulator workspace,
-check whether the Goldfish Windows ARM64 patch is already present, and print
-the next build commands:
+materialize Windows-host symlink placeholders that Bazel cannot consume in a
+non-elevated Windows shell, check whether the Windows ARM64 port patchset is
+already present, and print the next build commands:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -CheckGoldfishPatch -ShowBuildCommands
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -RepairWindowsLinks -CheckPortPatchset -ShowBuildCommands
 ```
 
-Apply the staged Goldfish patch idempotently:
+Apply the staged patchset idempotently:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ApplyGoldfishPatch -ShowBuildCommands
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -RepairWindowsLinks -ApplyPortPatchset -ShowBuildCommands
 ```
 
 Patch handling is intentionally conservative:
@@ -103,9 +104,14 @@ Patch handling is intentionally conservative:
 `-ValidateWorkspace` checks the pinned manifest, required `repo` projects,
 Bazel workspace markers, `build/bazel` toolchain metadata, Goldfish/QEMU Bazel
 files, `prebuilts/android-emulator-build/common`, Bazel/Bazelisk, the `repo`
-tool, and Git long-path configuration. It treats missing
-`external/qemu/platform/BUILD.windows-arm64` as a blocking Windows ARM64 build
-prerequisite, because the current patch only stages the Goldfish side.
+tool, and Git long-path configuration. The port patchset currently covers:
+
+- `build/bazel` Windows ARM64 host platform and toolchain wiring;
+- `external/qemu` Windows ARM64 platform inputs, generated Bazel target, and
+  the ARM64 WHPX backport;
+- Goldfish Windows ARM64 launcher/package metadata;
+- dependency fixes for `hardware/google/aemu`, `external/zlib`,
+  `external/crashpad`, and `external/pixman`.
 
 ## Host Prerequisites
 
@@ -126,7 +132,8 @@ Expected host setup:
 ## Local Findings To Preserve
 
 The local `third_party\aosp` checkouts are useful reference points, not a full
-Bazel workspace.
+Bazel workspace. The synced `C:\src\emu-dev` workspace and `patches\aosp` are
+now the authoritative build path.
 
 `third_party\aosp\external-qemu` is clean at the `emu-dev` QEMU pin above. It
 currently has generated platform inputs for:
@@ -167,27 +174,51 @@ repo manifest -r -o pinned-manifest.xml
 Use the helper to perform the repeatable readiness pass:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File C:\Users\bjork\dev\android-emulator-winarm64\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -ApplyGoldfishPatch -ShowBuildCommands
+powershell -ExecutionPolicy Bypass -File C:\Users\bjork\dev\android-emulator-winarm64\scripts\sync-aosp-emulator.ps1 -WorkspaceRoot C:\src\emu-dev -ValidateWorkspace -RepairWindowsLinks -CheckPortPatchset -ShowBuildCommands
 ```
 
-Before the Windows ARM64 release build can be expected to pass, port the local
-Goldfish Windows ARM64 changes and generate/merge a real
-`external/qemu/platform/BUILD.windows-arm64` from a native Windows ARM64
-QEMU/Bazel export. Do not manually edit generated QEMU `BUILD.bazel` content;
-the QEMU README says the Bazel files are generated from Meson outputs and then
-merged.
+Build the native Windows ARM64 AOSP QEMU fork first:
+
+```powershell
+.\prebuilts\bazel\windows-x86_64\bazelisk.exe --nowindows_enable_symlinks build `
+  --nobuild_runfile_links `
+  --enable_runfiles=no `
+  --config=release `
+  --platforms=//build/bazel/platforms:windows_aarch64 `
+  --//hardware/generic/goldfish/emulator:build_id=winarm64-mvp `
+  //external/qemu:qemu-system-aarch64 `
+  --verbose_failures
+```
+
+Expected artifact:
+
+```text
+bazel-bin\external\qemu\qemu-system-aarch64_std.exe
+```
+
+The current local artifact is verified as `COFF-ARM64` /
+`IMAGE_FILE_MACHINE_ARM64`, lists both `whpx` and `tcg` from `-accel help`,
+lists `host` from `-machine virt -cpu help`, and boots an ARM64 Linux netboot
+kernel with WHPX.
 
 Then build the release package:
 
 ```powershell
-bazelisk build --config release --//hardware/generic/goldfish/emulator:build_id=winarm64-local //hardware/generic/goldfish/emulator:release
+.\prebuilts\bazel\windows-x86_64\bazelisk.exe --nowindows_enable_symlinks build `
+  --nobuild_runfile_links `
+  --enable_runfiles=no `
+  --config=release `
+  --platforms=//build/bazel/platforms:windows_aarch64 `
+  --//hardware/generic/goldfish/emulator:build_id=winarm64-mvp `
+  //hardware/generic/goldfish/emulator:release `
+  --verbose_failures
 ```
 
-Expected successful artifact after the Windows ARM64 patches are in the full
-workspace:
+Expected successful artifact after the full emulator/Goldfish release path is
+ported:
 
 ```text
-bazel-bin\hardware\generic\goldfish\emulator\sdk-repo-windows_aarch64-emulator-winarm64-local.zip
+bazel-bin\hardware\generic\goldfish\emulator\sdk-repo-windows_aarch64-emulator-winarm64-mvp.zip
 ```
 
 For a development run against an existing AVD:
@@ -198,8 +229,8 @@ bazelisk run --config debug //hardware/generic/goldfish/emulator/launcher:goldfi
 
 ## Current Risk
 
-The sync helper creates a repeatable upstream workspace, but upstream `emu-dev`
-alone is not yet a complete Windows ARM64 emulator release path. The first
-expected failing area is `external/qemu`: Windows ARM64 needs a generated
-platform export and CPU-aware merge before the Goldfish release target can
-package native ARM64 QEMU binaries.
+The synced workspace now has a native Windows ARM64 QEMU/WHPX/Linux boot gate,
+but upstream `emu-dev` plus the current patchset is not yet a complete Android
+Emulator release path. The next expected failing area is Goldfish release
+packaging and launcher integration around Windows ARM64 host tools, Android
+Emulator services, and SDK metadata.

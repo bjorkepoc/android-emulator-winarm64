@@ -74,3 +74,30 @@ Next blockers:
 - Generate `external/qemu/platform/BUILD.windows-arm64`.
 - Build and test the Android Emulator fork with WHPX/rutabaga/gfxstream host
   services.
+
+## 2026-04-28 AOSP QEMU/WHPX Milestone
+
+Completed:
+
+- Added a Windows ARM64 Bazel/toolchain path in the synced AOSP workspace.
+- Built a native ARM64 Android Emulator QEMU fork binary:
+  `C:\src\emu-dev\bazel-bin\external\qemu\qemu-system-aarch64_std.exe`.
+- Verified the binary is `COFF-ARM64` / `IMAGE_FILE_MACHINE_ARM64`.
+- Backported enough QEMU 11 ARM64 WHPX support for the AOSP QEMU 8.2 fork to
+  expose `whpx` in `-accel help`.
+- Verified `-machine virt -cpu help` lists `host`.
+- Verified a paused WHPX `virt` VM with `-cpu host` stays alive.
+- Verified an official Alpine ARM64 Linux netboot kernel starts under WHPX and
+  reaches serial output with `Linux version`, `GICv3`, `GICv2m`, and CPU feature
+  detection.
+- Exported the current AOSP port patchset to `patches\aosp\`.
+
+Still not complete:
+
+- The Android Emulator launcher/release package itself is not yet booting an
+  Android AVD.
+- Flutter acceptance remains pending: `flutter run -d emulator-5554` has not
+  passed.
+- The huge generated `external/qemu/BUILD.bazel` patch is a working milestone,
+  not the final clean upstreamable form. Next step is to reduce it by fixing the
+  generator/merge path so `BUILD.bazel` is reproducible from smaller inputs.

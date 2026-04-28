@@ -1,0 +1,69 @@
+diff --git a/BUILD b/BUILD
+index 164f146..9754b94 100644
+--- a/BUILD
++++ b/BUILD
+@@ -1,4 +1,21 @@
+ load(":register_tests.bzl", "register_pixman_tests")
++
++config_setting(
++    name = "windows_aarch64",
++    constraint_values = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++)
++
++config_setting(
++    name = "windows_x86_64",
++    constraint_values = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:windows",
++    ],
++)
++
+ cc_library(
+     name = "pixman_simd",
+     visibility = ["//visibility:public"],
+@@ -13,11 +30,12 @@ cc_library(
+                 "pixman/pixman-sse2.c",
+                 "pixman/pixman-ssse3.c",
+             ],
+-            "@platforms//os:windows": [
++            ":windows_x86_64": [
+                 "pixman/pixman-mmx.c",
+                 "pixman/pixman-sse2.c",
+                 "pixman/pixman-ssse3.c",
+             ],
++            ":windows_aarch64": [],
+             "@platforms//os:macos": [
+                 "pixman/pixman-arm-asm.h",
+                 "pixman/pixman-arm-common.h",
+@@ -57,10 +75,13 @@ cc_library(
+                 "-mssse3",
+                 "-Wno-macro-redefined",
+             ],
+-            "@platforms//os:windows": [
++            ":windows_x86_64": [
+                 "-mssse3",
+                 "-DPIXMAN_API=__declspec(dllexport)",
+             ],
++            ":windows_aarch64": [
++                "-DPIXMAN_API=__declspec(dllexport)",
++            ],
+             "@platforms//os:macos": [
+             ],
+             "//conditions:default": [],
+diff --git a/os/windows/pixman/pixman-config.h b/os/windows/pixman/pixman-config.h
+index 64c0ee7..c07dba5 100644
+--- a/os/windows/pixman/pixman-config.h
++++ b/os/windows/pixman/pixman-config.h
+@@ -16,7 +16,9 @@
+ 
+ #define TLS __declspec(thread)
+ 
++#if !defined(_M_ARM64) && !defined(__aarch64__)
+ #define USE_SSE2 1
+ 
+ #define USE_SSSE3 1
++#endif
+ 

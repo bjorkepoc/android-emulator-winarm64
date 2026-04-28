@@ -1,0 +1,258 @@
+diff --git a/emulator/BUILD.bazel b/emulator/BUILD.bazel
+index 3dc0e16..2ffb837 100644
+--- a/emulator/BUILD.bazel
++++ b/emulator/BUILD.bazel
+@@ -1,4 +1,5 @@
+ load("@bazel_skylib//rules:build_test.bzl", "build_test")
++load("@bazel_skylib//lib:selects.bzl", "selects")
+ load("@rules_license//rules:license.bzl", "license")
+ load("@rules_license//rules:license_kind.bzl", "license_kind")
+ load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+@@ -22,6 +23,22 @@ config_setting(
+     values = {"compilation_mode": "opt"},
+ )
+ 
++selects.config_setting_group(
++    name = "windows_aarch64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:aarch64",
++    ],
++)
++
++selects.config_setting_group(
++    name = "windows_x86_64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:x86_64",
++    ],
++)
++
+ license(
+     name = "license",
+     license_kinds = [
+@@ -53,7 +70,8 @@ aemu_naming(
+     name = "aemu_version_info",
+     build_id_dep = ":build_id",
+     platform = select({
+-        "@platforms//os:windows": "windows",
++        "windows_aarch64": "windows_aarch64",
++        "windows_x86_64": "windows",
+         "@platforms//os:macos": "darwin_aarch64",
+         "@platforms//os:linux": "linux",
+         "//conditions:default": "unknown",
+@@ -76,11 +94,16 @@ crashreporting_binaries = [
+ 
+ qemu_binaries = [
+     "//external/qemu:qemu-img",
+-    "//external/qemu:qemu-system-x86_64",
+     "//hardware/generic/goldfish/third_party/sparse:img2simg",
+ ] + select({
+-    "@platforms//os:windows": [],
++    "windows_aarch64": [
++        "//external/qemu:qemu-system-aarch64",
++    ],
++    "windows_x86_64": [
++        "//external/qemu:qemu-system-x86_64",
++    ],
+     "//conditions:default": [
++        "//external/qemu:qemu-system-x86_64",
+         "//external/qemu:qemu-system-aarch64",
+         "//external/qemu:qemu-system-riscv64",
+     ],
+@@ -123,6 +146,17 @@ pkg_files(
+     attributes = pkg_attributes(
+         mode = "0755",
+     ),
++    renames = select({
++        "windows_aarch64": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator.exe",
++        },
++        "windows_x86_64": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator.exe",
++        },
++        "//conditions:default": {
++            "//hardware/generic/goldfish/emulator/launcher:goldfish": "emulator",
++        },
++    }),
+ )
+ 
+ pkg_files(
+@@ -134,7 +168,10 @@ pkg_files(
+     # Where it should be in the final package
+     prefix = "bin",
+     renames = select({
+-        "@platforms//os:windows": {
++        "windows_aarch64": {
++            "//external/qemu:qemu-system-aarch64_std": "qemu-system-aarch64.exe",
++        },
++        "windows_x86_64": {
+             "//external/qemu:qemu-system-x86_64_std": "qemu-system-x86_64.exe",
+         },
+         "//conditions:default": {
+@@ -145,6 +182,22 @@ pkg_files(
+     }),
+ )
+ 
++pkg_files(
++    name = "sdk-metadata",
++    srcs = [
++        "package.xml",
++        "source.properties",
++    ],
++)
++
++pkg_files(
++    name = "hardware-properties",
++    srcs = [
++        "//hardware/generic/goldfish/emulator/config:hardware-properties",
++    ],
++    prefix = "lib",
++)
++
+ pkg_files(
+     name = "plugins",
+     srcs = plugin_binaries,
+@@ -157,6 +210,8 @@ pkg_zip(
+         ":launcher",
+         ":plugins",
+         ":qemu-binaries",
++        ":sdk-metadata",
++        ":hardware-properties",
+         "//external/qemu:qemu-keymaps",
+         "//external/qemu:qemu-roms",
+         "//hardware/generic/goldfish/emulator/android-grpc/security:emulator-access",
+diff --git a/emulator/config/BUILD.bazel b/emulator/config/BUILD.bazel
+index ce1bb9d..2782457 100644
+--- a/emulator/config/BUILD.bazel
++++ b/emulator/config/BUILD.bazel
+@@ -15,6 +15,12 @@ genrule(
+     tools = [":gen-hw-config"],
+ )
+ 
++filegroup(
++    name = "hardware-properties",
++    srcs = ["data/hardware-properties.ini"],
++    visibility = ["//hardware/generic/goldfish/emulator:__pkg__"],
++)
++
+ cc_library(
+     name = "config",
+     srcs = [
+diff --git a/emulator/launcher/BUILD.bazel b/emulator/launcher/BUILD.bazel
+index acedc87..402a313 100644
+--- a/emulator/launcher/BUILD.bazel
++++ b/emulator/launcher/BUILD.bazel
+@@ -106,6 +106,22 @@ selects.config_setting_group(
+     ],
+ )
+ 
++selects.config_setting_group(
++    name = "windows_aarch64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:aarch64",
++    ],
++)
++
++selects.config_setting_group(
++    name = "windows_x86_64",
++    match_all = [
++        "@platforms//os:windows",
++        "@platforms//cpu:x86_64",
++    ],
++)
++
+ collect_plugins(
+     name = "plugins",
+     output_dir = "plugins",
+@@ -121,7 +137,8 @@ collect_plugins(
+         "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-riscv64",
+         "//hardware/generic/goldfish/emulator/plugin/vsock_goldfish:virtio-vsock-goldfish-x86_64",
+     ] + select({
+-        "@platforms//os:windows": [
++        "windows_aarch64": [],
++        "windows_x86_64": [
+             "//external/qemu:accel-tcg-x86_64",
+         ],
+         "darwin_aarch64": [
+@@ -170,11 +187,20 @@ cc_binary(
+         "//external/qemu:qemu-img",
+         "//external/qemu:qemu-keymaps",
+         "//external/qemu:qemu-roms",
+-        "//external/qemu:qemu-system-aarch64",
+-        "//external/qemu:qemu-system-riscv64",
+-        "//external/qemu:qemu-system-x86_64",
+         "//hardware/generic/goldfish/emulator/android-grpc/security:unsecure-emulator-access",
+-    ],
++    ] + select({
++        "windows_aarch64": [
++            "//external/qemu:qemu-system-aarch64",
++        ],
++        "windows_x86_64": [
++            "//external/qemu:qemu-system-x86_64",
++        ],
++        "//conditions:default": [
++            "//external/qemu:qemu-system-aarch64",
++            "//external/qemu:qemu-system-riscv64",
++            "//external/qemu:qemu-system-x86_64",
++        ],
++    }),
+     includes = [
+         ".",
+         "include",
+diff --git a/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp b/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
+index 24c08c7..3fb8e1b 100644
+--- a/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
++++ b/emulator/launcher/src/android/goldfish/devices/cpu_device.cpp
+@@ -43,9 +43,9 @@ Avd::CpuArchitecture getHostArch() {
+         return the_forced_arch;
+     }
+ 
+-#if defined(__arm64__)
++#if defined(__arm64__) || defined(__aarch64__) || defined(_M_ARM64)
+     return Avd::CpuArchitecture::kArm;
+-#elif defined(__x86_64__)
++#elif defined(__x86_64__) || defined(_M_X64)
+     return Avd::CpuArchitecture::kX86;
+ #else
+     return Avd::CpuArchitecture::kUnknown;
+@@ -113,4 +113,4 @@ std::vector<std::string> CpuDevice::getQemuParameters(const Emulator& emulator)
+     return params;
+ }
+ 
+-}  // namespace android::goldfish
+\ No newline at end of file
++}  // namespace android::goldfish
+diff --git a/emulator/package.xml b/emulator/package.xml
+new file mode 100644
+index 0000000..b882b8a
+--- /dev/null
++++ b/emulator/package.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<ns2:repository
++  xmlns:ns2="http://schemas.android.com/repository/android/generic/02"
++  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
++  <license id="android-sdk-license" type="text">Android SDK License. Accept locally with sdkmanager before use.</license>
++  <localPackage path="emulator" obsolete="false">
++    <type-details xsi:type="ns2:genericDetailsType"/>
++    <revision>
++      <major>99</major>
++      <minor>1</minor>
++      <micro>1</micro>
++    </revision>
++    <display-name>Android Emulator</display-name>
++    <uses-license ref="android-sdk-license"/>
++  </localPackage>
++</ns2:repository>
+diff --git a/emulator/source.properties b/emulator/source.properties
+new file mode 100644
+index 0000000..886ed43
+--- /dev/null
++++ b/emulator/source.properties
+@@ -0,0 +1,4 @@
++Pkg.Path=emulator
++Pkg.Desc=Android Emulator
++Pkg.Revision=99.1.1
++Pkg.BuildId=developer

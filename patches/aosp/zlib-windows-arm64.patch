@@ -1,0 +1,83 @@
+diff --git a/BUILD.bazel b/BUILD.bazel
+index eefddc1..5e45008 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -57,6 +57,14 @@ config_setting(
+     ],
+ )
+ 
++config_setting(
++    name = "windows_aarch64",
++    constraint_values = [
++        "@platforms//cpu:arm64",
++        "@platforms//os:windows",
++    ],
++)
++
+ ZLIB_DEFINES = ["_LARGEFILE64_SOURCE=1"] + select({
+     ":linux_aarch64": [
+         "ADLER32_SIMD_NEON",
+@@ -114,6 +122,13 @@ ZLIB_DEFINES = ["_LARGEFILE64_SOURCE=1"] + select({
+         "_CRT_SECURE_NO_DEPRECATE",
+         "X86_WINDOWS",
+     ],
++    ":windows_aarch64": [
++        "CPU_NO_SIMD",
++        "HAVE_STDDEF_H",
++        "HAVE_STDINT_H",
++        "_CRT_NONSTDC_NO_DEPRECATE",
++        "_CRT_SECURE_NO_DEPRECATE",
++    ],
+ })
+ 
+ ZLIB_COPTS = select({
+@@ -141,6 +156,7 @@ ZLIB_COPTS = select({
+         "-mssse3",
+         "-mvpclmulqdq",
+     ],
++    ":windows_aarch64": [],
+     "//conditions:default": [],  # No default copts
+ })
+ 
+@@ -149,6 +165,7 @@ ZLIB_LINKOPTS = select({
+     ":osx_apple": ["-lpthread"],
+     ":osx_intel": ["-lpthread"],
+     ":windows_x86_64": [],
++    ":windows_aarch64": [],
+     "//conditions:default": [],
+ })
+ 
+@@ -168,6 +185,15 @@ ZLIB_INFLATE_SRC = [
+     "slide_hash_simd.h",
+ ]
+ 
++ZLIB_PLATFORM_INFLATE_SRC = select({
++    ":windows_aarch64": [
++        "contrib/optimizations/insert_string.h",
++        "cpu_features.h",
++        "inflate.c",
++    ],
++    "//conditions:default": ZLIB_INFLATE_SRC,
++})
++
+ cc_library(
+     name = "zlib_hdrs",
+     hdrs = [
+@@ -203,7 +229,7 @@ cc_library(
+         "uncompr.c",
+         "zutil.c",
+         "zutil.h",
+-    ] + ZLIB_INFLATE_SRC,
++    ] + ZLIB_PLATFORM_INFLATE_SRC,
+     copts = ZLIB_COPTS,
+     linkopts = ZLIB_LINKOPTS,
+     local_defines = ZLIB_DEFINES,
+@@ -242,7 +268,7 @@ cc_binary(
+         "uncompr.c",
+         "zutil.c",
+         "zutil.h",
+-    ] + ZLIB_INFLATE_SRC,
++    ] + ZLIB_PLATFORM_INFLATE_SRC,
+     copts = ZLIB_COPTS,
+     # includes = ["."],
+     linkopts = ZLIB_LINKOPTS,

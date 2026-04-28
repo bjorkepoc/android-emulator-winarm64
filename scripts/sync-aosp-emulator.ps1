@@ -16,13 +16,18 @@ param(
     [switch]$NoPartialClone,
     [string]$CloneFilter = "blob:none",
     [switch]$NoWorktree,
+    [switch]$NoWindowsLinkRepair,
     [switch]$InitOnly,
     [switch]$RunSync,
     [switch]$ValidateWorkspace,
     [switch]$CheckGoldfishPatch,
     [switch]$ApplyGoldfishPatch,
+    [switch]$CheckPortPatchset,
+    [switch]$ApplyPortPatchset,
+    [switch]$RepairWindowsLinks,
     [switch]$ShowBuildCommands,
     [string]$GoldfishPatchPath,
+    [string]$PortPatchRoot,
     [switch]$SkipRemoteManifestCheck,
     [switch]$Force
 )
@@ -122,6 +127,26 @@ function Resolve-FullPath {
     return [System.IO.Path]::GetFullPath($Path)
 }
 
+function Test-IsWindows {
+    return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+        [System.Runtime.InteropServices.OSPlatform]::Windows
+    )
+}
+
+function Assert-UnderRoot {
+    param(
+        [string]$Path,
+        [string]$Root
+    )
+
+    $fullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $prefix = $fullRoot + [System.IO.Path]::DirectorySeparatorChar
+    if ($fullPath -ne $fullRoot -and -not $fullPath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path escapes workspace root. Path=$fullPath Root=$fullRoot"
+    }
+}
+
 function Resolve-GoldfishPatchPath {
     param([string]$Path)
 
@@ -130,6 +155,16 @@ function Resolve-GoldfishPatchPath {
     }
 
     return (Join-Path (Get-ProjectRoot) "patches\goldfish-windows-arm64.patch")
+}
+
+function Resolve-PortPatchRoot {
+    param([string]$Path)
+
+    if ($Path) {
+        return (Resolve-FullPath -Path $Path)
+    }
+
+    return (Join-Path (Get-ProjectRoot) "patches\aosp")
 }
 
 function Resolve-RepoInvocation {
@@ -512,6 +547,134 @@ function Test-AospWorkspace {
     return ($script:Issues.Count -eq $startIssues)
 }
 
+function Repair-WindowsWorkspaceLinks {
+    param([string]$Workspace)
+
+    if (-not (Test-IsWindows)) {
+        Write-Info "Windows link repair skipped on non-Windows host."
+        return
+    }
+
+    Write-Host ""
+    Write-Info "Repairing repo-managed Windows links without symlink privileges"
+
+    $fileLinks = @(
+        @{ Link = "MODULE.bazel"; Target = "build\bazel\toplevel.MODULE.bazel" },
+        @{ Link = "MODULE.bazel.lock"; Target = "build\bazel\toplevel.MODULE.bazel.lock" },
+        @{ Link = "WORKSPACE"; Target = "build\bazel\toplevel.WORKSPACE" },
+        @{ Link = ".bazelrc"; Target = "build\bazel\toplevel.bazelrc" },
+        @{ Link = ".bazelversion"; Target = "build\bazel\toplevel.bazelversion" },
+        @{ Link = "emu-dev.code-workspace"; Target = "hardware\generic\goldfish\development\emu-dev.code-workspace" }
+    )
+
+    foreach ($entry in $fileLinks) {
+        $linkPath = Join-Path $Workspace $entry.Link
+        $targetPath = Join-Path $Workspace $entry.Target
+        Assert-UnderRoot -Path $linkPath -Root $Workspace
+        Assert-UnderRoot -Path $targetPath -Root $Workspace
+        if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+            Write-CheckResult -Name ("repair file {0}" -f $entry.Link) -Status "MISSING" -Detail $targetPath -Suggestion "Re-run repo sync before repairing links."
+            continue
+        }
+        Copy-Item -LiteralPath $targetPath -Destination $linkPath -Force
+        Write-CheckResult -Name ("repair file {0}" -f $entry.Link) -Status "OK" -Detail $linkPath -Suggestion $null
+    }
+
+    $directoryCopies = @(
+        @{ Link = ".vscode"; Target = "hardware\generic\goldfish\development\.vscode" }
+    )
+
+    foreach ($entry in $directoryCopies) {
+        $linkPath = Join-Path $Workspace $entry.Link
+        $targetPath = Join-Path $Workspace $entry.Target
+        Assert-UnderRoot -Path $linkPath -Root $Workspace
+        Assert-UnderRoot -Path $targetPath -Root $Workspace
+        if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
+            Write-CheckResult -Name ("repair directory {0}" -f $entry.Link) -Status "MISSING" -Detail $targetPath -Suggestion "Re-run repo sync before repairing links."
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $linkPath)) {
+            Copy-Item -LiteralPath $targetPath -Destination $linkPath -Recurse
+        }
+        Write-CheckResult -Name ("repair directory {0}" -f $entry.Link) -Status "OK" -Detail $linkPath -Suggestion $null
+    }
+
+    $repoFileCopies = @(
+        @{ Link = "external\pcre2\src\pcre2_chartables.c"; Target = "external\pcre2\src\pcre2_chartables.c.dist" },
+        @{ Link = "external\keycodemapdb\tools\keymap-gen.py"; Target = "external\keycodemapdb\tools\keymap-gen" }
+    )
+
+    foreach ($entry in $repoFileCopies) {
+        $linkPath = Join-Path $Workspace $entry.Link
+        $targetPath = Join-Path $Workspace $entry.Target
+        Assert-UnderRoot -Path $linkPath -Root $Workspace
+        Assert-UnderRoot -Path $targetPath -Root $Workspace
+        if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+            Write-CheckResult -Name ("repair repo file {0}" -f $entry.Link) -Status "MISSING" -Detail $targetPath -Suggestion "Re-run repo sync before repairing links."
+            continue
+        }
+        Copy-Item -LiteralPath $targetPath -Destination $linkPath -Force
+        Write-CheckResult -Name ("repair repo file {0}" -f $entry.Link) -Status "OK" -Detail $linkPath -Suggestion $null
+    }
+
+    $clangBin = "prebuilts\clang\host\windows-x86\clang-r530567\bin"
+    $clangExeCopies = @(
+        @{ Link = "clang++.exe"; Target = "clang.exe" },
+        @{ Link = "clang-cl.exe"; Target = "clang.exe" },
+        @{ Link = "ld.lld.exe"; Target = "lld.exe" },
+        @{ Link = "ld64.lld.exe"; Target = "lld.exe" },
+        @{ Link = "lld-link.exe"; Target = "lld.exe" },
+        @{ Link = "llvm-addr2line.exe"; Target = "llvm-symbolizer.exe" },
+        @{ Link = "llvm-dlltool.exe"; Target = "llvm-ar.exe" },
+        @{ Link = "llvm-lib.exe"; Target = "llvm-ar.exe" },
+        @{ Link = "llvm-ranlib.exe"; Target = "llvm-ar.exe" },
+        @{ Link = "llvm-readelf.exe"; Target = "llvm-readobj.exe" },
+        @{ Link = "llvm-strip.exe"; Target = "llvm-objcopy.exe" },
+        @{ Link = "llvm-windres.exe"; Target = "llvm-rc.exe" },
+        @{ Link = "wasm-ld.exe"; Target = "lld.exe" }
+    )
+
+    foreach ($entry in $clangExeCopies) {
+        $linkPath = Join-Path $Workspace (Join-Path $clangBin $entry.Link)
+        $targetPath = Join-Path $Workspace (Join-Path $clangBin $entry.Target)
+        Assert-UnderRoot -Path $linkPath -Root $Workspace
+        Assert-UnderRoot -Path $targetPath -Root $Workspace
+        if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+            Write-CheckResult -Name ("repair clang exe {0}" -f $entry.Link) -Status "MISSING" -Detail $targetPath -Suggestion "Re-run repo sync before repairing links."
+            continue
+        }
+        Copy-Item -LiteralPath $targetPath -Destination $linkPath -Force
+        Write-CheckResult -Name ("repair clang exe {0}" -f $entry.Link) -Status "OK" -Detail $linkPath -Suggestion $null
+    }
+
+    $junctions = @(
+        @{ Link = "prebuilts\tools\bazel"; Target = "prebuilts\bazel\windows-x86_64" },
+        @{ Link = "prebuilts\tools\clang"; Target = "prebuilts\clang\host\windows-x86" },
+        @{ Link = "external\qemu\subprojects\keycodemapdb"; Target = "external\keycodemapdb" }
+    )
+
+    foreach ($entry in $junctions) {
+        $linkPath = Join-Path $Workspace $entry.Link
+        $targetPath = Join-Path $Workspace $entry.Target
+        Assert-UnderRoot -Path $linkPath -Root $Workspace
+        Assert-UnderRoot -Path $targetPath -Root $Workspace
+        if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
+            Write-CheckResult -Name ("repair junction {0}" -f $entry.Link) -Status "MISSING" -Detail $targetPath -Suggestion "Re-run repo sync before repairing links."
+            continue
+        }
+        if (-not (Test-Path -LiteralPath (Split-Path -Parent $linkPath) -PathType Container)) {
+            New-Item -ItemType Directory -Path (Split-Path -Parent $linkPath) -Force | Out-Null
+        }
+        if ((Test-Path -LiteralPath $linkPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $linkPath -Force
+        }
+        if (-not (Test-Path -LiteralPath $linkPath)) {
+            New-Item -ItemType Junction -Path $linkPath -Target $targetPath | Out-Null
+        }
+        Write-CheckResult -Name ("repair junction {0}" -f $entry.Link) -Status "OK" -Detail $linkPath -Suggestion $null
+    }
+}
+
 function Get-GoldfishPatchState {
     param(
         [string]$Git,
@@ -589,6 +752,88 @@ function Invoke-GoldfishPatchAction {
     return $false
 }
 
+function Get-PortPatchSpecs {
+    return @(
+        @{ Project = "build\bazel"; Patch = "build-bazel-windows-arm64.patch" },
+        @{ Project = "external\qemu"; Patch = "external-qemu-windows-arm64-whpx.patch" },
+        @{ Project = "hardware\generic\goldfish"; Patch = "goldfish-windows-arm64.patch" },
+        @{ Project = "hardware\google\aemu"; Patch = "aemu-base-windows-arm64.patch" },
+        @{ Project = "external\zlib"; Patch = "zlib-windows-arm64.patch" },
+        @{ Project = "external\crashpad"; Patch = "crashpad-windows-arm64.patch" },
+        @{ Project = "external\pixman"; Patch = "pixman-windows-arm64.patch" }
+    )
+}
+
+function Invoke-PortPatchsetAction {
+    param(
+        [string]$Git,
+        [string]$Workspace,
+        [string]$PatchRoot,
+        [switch]$Apply
+    )
+
+    Write-Host ""
+    Write-Info "Checking Windows ARM64 AOSP port patchset"
+
+    if (-not (Test-Path -LiteralPath $PatchRoot -PathType Container)) {
+        Write-CheckResult -Name "Port patchset root" -Status "MISSING" -Detail $PatchRoot -Suggestion "Run from this repository, or pass -PortPatchRoot explicitly."
+        return $false
+    }
+
+    $ok = $true
+    foreach ($spec in Get-PortPatchSpecs) {
+        $projectRoot = Join-Path $Workspace $spec.Project
+        $patchPath = Join-Path $PatchRoot $spec.Patch
+        $name = "patch {0}" -f $spec.Project
+
+        if (-not (Test-Path -LiteralPath $projectRoot -PathType Container)) {
+            Write-CheckResult -Name $name -Status "MISSING" -Detail $projectRoot -Suggestion "Run repo sync before checking or applying patches."
+            $ok = $false
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $patchPath -PathType Leaf)) {
+            Write-CheckResult -Name $name -Status "MISSING" -Detail $patchPath -Suggestion "Ensure the patchset is present in patches\aosp."
+            $ok = $false
+            continue
+        }
+
+        $inside = Invoke-GitCapture -Git $Git -RepositoryRoot $projectRoot -Arguments @("rev-parse", "--is-inside-work-tree")
+        if (-not $inside.Ok) {
+            Write-CheckResult -Name $name -Status "BLOCKED" -Detail "Project path exists but is not a Git checkout." -Suggestion "Repair or re-sync this project."
+            $ok = $false
+            continue
+        }
+
+        $forward = Invoke-GitCapture -Git $Git -RepositoryRoot $projectRoot -Arguments @("apply", "--check", $patchPath)
+        if ($forward.Ok) {
+            if ($Apply) {
+                $applyResult = Invoke-GitCapture -Git $Git -RepositoryRoot $projectRoot -Arguments @("apply", $patchPath)
+                if ($applyResult.Ok) {
+                    Write-CheckResult -Name $name -Status "OK" -Detail "Patch applied." -Suggestion $null
+                } else {
+                    Write-CheckResult -Name $name -Status "BLOCKED" -Detail (Get-FirstOutputLine -Text $applyResult.Output) -Suggestion "Inspect the project working tree before retrying."
+                    $ok = $false
+                }
+            } else {
+                Write-CheckResult -Name $name -Status "OK" -Detail "Patch is cleanly applicable." -Suggestion $null
+            }
+            continue
+        }
+
+        $reverse = Invoke-GitCapture -Git $Git -RepositoryRoot $projectRoot -Arguments @("apply", "--reverse", "--check", $patchPath)
+        if ($reverse.Ok) {
+            Write-CheckResult -Name $name -Status "OK" -Detail "Patch is already applied." -Suggestion $null
+            continue
+        }
+
+        $detail = "Forward check: {0}; reverse check: {1}" -f (Get-FirstOutputLine -Text $forward.Output), (Get-FirstOutputLine -Text $reverse.Output)
+        Write-CheckResult -Name $name -Status "BLOCKED" -Detail $detail -Suggestion "Inspect local changes or upstream drift before applying this patch."
+        $ok = $false
+    }
+
+    return $ok
+}
+
 function Show-WindowsArm64BuildCommands {
     param([string]$Workspace)
 
@@ -602,13 +847,30 @@ function Show-WindowsArm64BuildCommands {
     Write-Host ("  Set-Location -LiteralPath {0}" -f (Format-PowerShellLiteral -Value $Workspace))
     Write-Host "  git -C .repo\manifests rev-parse HEAD"
     Write-Host "  repo manifest -r -o pinned-manifest.xml"
-    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments @("build", "--config", "release", "--//hardware/generic/goldfish/emulator:build_id=winarm64-local", "//hardware/generic/goldfish/emulator:release")))
+    $commonBuildArgs = @(
+        "--nowindows_enable_symlinks",
+        "build",
+        "--nobuild_runfile_links",
+        "--enable_runfiles=no",
+        "--config=release",
+        "--platforms=//build/bazel/platforms:windows_aarch64",
+        "--//hardware/generic/goldfish/emulator:build_id=winarm64-mvp"
+    )
     Write-Host ""
-    Write-Host "Expected release artifact after Goldfish patching and QEMU Windows ARM64 Bazel export:"
-    Write-Host "  bazel-bin\hardware\generic\goldfish\emulator\sdk-repo-windows_aarch64-emulator-winarm64-local.zip"
+    Write-Host "  QEMU/WHPX gate:"
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments ($commonBuildArgs + @("//external/qemu:qemu-system-aarch64", "--verbose_failures"))))
+    Write-Host ""
+    Write-Host "  Android Emulator release gate:"
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments ($commonBuildArgs + @("//hardware/generic/goldfish/emulator:release", "--verbose_failures"))))
+    Write-Host ""
+    Write-Host "Expected QEMU gate artifact:"
+    Write-Host "  bazel-bin\external\qemu\qemu-system-aarch64_std.exe"
+    Write-Host ""
+    Write-Host "Expected release artifact after the full launcher/package path is ported:"
+    Write-Host "  bazel-bin\hardware\generic\goldfish\emulator\sdk-repo-windows_aarch64-emulator-winarm64-mvp.zip"
     Write-Host ""
     Write-Host "Development run target:"
-    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments @("run", "--config", "debug", "//hardware/generic/goldfish/emulator/launcher:goldfish", "--", "--avd", "winarm64_api35", "--vnc", ":8")))
+    Write-Host ("  {0}" -f (Format-CommandLine -Command $bazel -Arguments @("--nowindows_enable_symlinks", "run", "--nobuild_runfile_links", "--enable_runfiles=no", "--config", "debug", "--platforms=//build/bazel/platforms:windows_aarch64", "//hardware/generic/goldfish/emulator/launcher:goldfish", "--", "--avd", "winarm64_api35", "--vnc", ":8")))
 }
 
 function Invoke-WorkspaceActions {
@@ -620,12 +882,21 @@ function Invoke-WorkspaceActions {
 
     $startIssues = $script:Issues.Count
 
+    if ($RepairWindowsLinks) {
+        Repair-WindowsWorkspaceLinks -Workspace $Workspace
+    }
+
     if ($ValidateWorkspace) {
         Test-AospWorkspace -Git $Git -Workspace $Workspace -ExpectedManifestRevision $ManifestRevision | Out-Null
     }
 
     if ($CheckGoldfishPatch -or $ApplyGoldfishPatch) {
         Invoke-GoldfishPatchAction -Git $Git -Workspace $Workspace -PatchPath $PatchPath -Apply:$ApplyGoldfishPatch | Out-Null
+    }
+
+    if ($CheckPortPatchset -or $ApplyPortPatchset) {
+        $resolvedPortPatchRoot = Resolve-PortPatchRoot -Path $PortPatchRoot
+        Invoke-PortPatchsetAction -Git $Git -Workspace $Workspace -PatchRoot $resolvedPortPatchRoot -Apply:$ApplyPortPatchset | Out-Null
     }
 
     if ($ShowBuildCommands) {
@@ -823,6 +1094,9 @@ if ($mode -eq "init") {
 }
 
 Invoke-Logged -Command $repoInvocation.Command -Arguments ($repoInvocation.PrefixArgs + $syncArgs) -WorkingDirectory $workspace
+if ((Test-IsWindows) -and -not $NoWindowsLinkRepair) {
+    Repair-WindowsWorkspaceLinks -Workspace $workspace
+}
 Invoke-Logged -Command $repoInvocation.Command -Arguments ($repoInvocation.PrefixArgs + @("manifest", "-r", "-o", "pinned-manifest.xml")) -WorkingDirectory $workspace
 
 Write-Host ""
