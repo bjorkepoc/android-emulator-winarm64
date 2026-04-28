@@ -729,10 +729,6 @@ function Get-RepoSyncArgs {
         "-j$Jobs"
     )
 
-    if ($Depth -gt 0) {
-        $args += "--depth=$Depth"
-    }
-
     return $args
 }
 

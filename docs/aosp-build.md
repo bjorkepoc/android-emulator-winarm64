@@ -63,12 +63,14 @@ Budget tens of GB of network and disk for the first sync, even with
 
 ```text
 repo init -u https://android.googlesource.com/platform/manifest -b emu-dev -m default.xml --repo-url=https://gerrit.googlesource.com/git-repo --repo-rev=baa281d99e59dbf1447524e6fd95b384cadbc06e --groups=default,platform-windows --current-branch --no-tags --depth=1 --partial-clone --clone-filter=blob:none --worktree
-repo sync -c --no-tags --optimized-fetch --prune -j4 --depth=1
+repo sync -c --no-tags --optimized-fetch --prune -j4
 repo manifest -r -o pinned-manifest.xml
 ```
 
 The Windows group is intentional: it includes Windows-only prebuilts from the
 emulator manifest without pulling all Linux and Darwin-only prebuilts.
+Depth is applied during `repo init`; the pinned `repo` launcher does not accept
+`--depth` on `repo sync`.
 
 The helper also pins the repo launcher revision by default and uses
 `--worktree` on Windows so the manifest checkout does not require symlink
